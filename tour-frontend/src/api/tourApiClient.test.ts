@@ -6,9 +6,12 @@ describe("TourApiClient", () => {
   it("calls current-edition endpoint", async () => {
     const request = vi.fn().mockResolvedValue({
       editionId: 1,
-      editionYear: 2026,
-      name: "Tour",
-      stage: 5
+      year: 2026,
+      entryDeadline: "2026-07-01T18:00:00Z",
+      reserveBudget: 20,
+      requiredNationality: "NLD",
+      currentStage: 5,
+      doublePointsStages: [5, 12]
     });
 
     const client = new TourApiClient({ request } as unknown as HttpClient);
@@ -32,6 +35,19 @@ describe("TourApiClient", () => {
     expect(request).toHaveBeenCalledWith("/editions/1/standings");
   });
 
+  it("calls rider list endpoint for the given edition", async () => {
+    const request = vi.fn().mockResolvedValue({
+      editionId: 1,
+      riders: []
+    });
+
+    const client = new TourApiClient({ request } as unknown as HttpClient);
+
+    await client.listRiders(1);
+
+    expect(request).toHaveBeenCalledWith("/editions/1/riders");
+  });
+
   it("calls player standing detail endpoint for edition and player", async () => {
     const request = vi.fn().mockResolvedValue({
       editionId: 1,
@@ -51,6 +67,135 @@ describe("TourApiClient", () => {
     await client.getPlayerStandingDetail(1, 2);
 
     expect(request).toHaveBeenCalledWith("/editions/1/standings/2");
+  });
+
+  it("calls player entry endpoints for get, draft save, and submit", async () => {
+    const request = vi.fn().mockResolvedValue({
+      editionId: 1,
+      playerId: 2,
+      status: "DRAFT",
+      teamName: "My Team",
+      riderIds: [101],
+      finisherCountPrediction: 142,
+      submittedAt: null
+    });
+
+    const client = new TourApiClient({ request } as unknown as HttpClient);
+
+    await client.getCurrentEntry(1);
+    await client.saveEntryDraft(1, { teamName: "My Team", riderIds: [101], finisherCountPrediction: 142 });
+    await client.submitEntry(1);
+
+    expect(request).toHaveBeenNthCalledWith(1, "/editions/1/entries/current");
+    expect(request).toHaveBeenNthCalledWith(2, "/editions/1/entries/draft", {
+      method: "PUT",
+      body: { teamName: "My Team", riderIds: [101], finisherCountPrediction: 142 }
+    });
+    expect(request).toHaveBeenNthCalledWith(3, "/editions/1/entries/submit", {
+      method: "POST"
+    });
+  });
+
+  it("calls current predictions endpoint for the given edition", async () => {
+    const request = vi.fn().mockResolvedValue({
+      editionId: 1,
+      playerId: 2,
+      predictions: []
+    });
+
+    const client = new TourApiClient({ request } as unknown as HttpClient);
+
+    await client.getCurrentPredictions(1);
+
+    expect(request).toHaveBeenCalledWith("/editions/1/predictions/current");
+  });
+
+  it("calls save predictions endpoint for the given edition", async () => {
+    const request = vi.fn().mockResolvedValue({
+      editionId: 1,
+      playerId: 2,
+      predictions: []
+    });
+
+    const client = new TourApiClient({ request } as unknown as HttpClient);
+
+    await client.savePredictions(1, {
+      predictions: [
+        {
+          classification: "GENERAL",
+          riderIds: [1, 2, 3, 4, 5]
+        }
+      ]
+    });
+
+    expect(request).toHaveBeenCalledWith("/editions/1/predictions", {
+      method: "PUT",
+      body: {
+        predictions: [
+          {
+            classification: "GENERAL",
+            riderIds: [1, 2, 3, 4, 5]
+          }
+        ]
+      }
+    });
+  });
+
+  it("calls create edition admin endpoint", async () => {
+    const request = vi.fn().mockResolvedValue({
+      editionId: 2,
+      year: 2027,
+      createdAt: "2026-10-24T12:00:00Z",
+      cleared: {
+        teams: true,
+        predictions: true,
+        stageResults: true,
+        standings: true
+      }
+    });
+
+    const client = new TourApiClient({ request } as unknown as HttpClient);
+
+    await client.createEdition({ year: 2027 });
+
+    expect(request).toHaveBeenCalledWith("/admin/editions", {
+      method: "POST",
+      body: { year: 2027 }
+    });
+  });
+
+  it("calls update deadline admin endpoint", async () => {
+    const request = vi.fn().mockResolvedValue({ editionId: 1, entryDeadline: "2026-12-31T12:00:00Z", reopenAllowed: true });
+    const client = new TourApiClient({ request } as unknown as HttpClient);
+
+    await client.updateEditionDeadline(1, { entryDeadline: "2026-12-31T12:00:00Z" });
+
+    expect(request).toHaveBeenCalledWith("/admin/editions/1/deadline", {
+      method: "PATCH",
+      body: { entryDeadline: "2026-12-31T12:00:00Z" }
+    });
+  });
+
+  it("calls update reserve budget, nationality, and double-points endpoints", async () => {
+    const request = vi.fn().mockResolvedValue({});
+    const client = new TourApiClient({ request } as unknown as HttpClient);
+
+    await client.updateReserveBudget(1, { reserveBudget: 25 });
+    await client.updateRequiredNationality(1, { requiredNationality: "NLD" });
+    await client.updateDoublePointsStages(1, { doublePointsStages: [5, 12] });
+
+    expect(request).toHaveBeenNthCalledWith(1, "/admin/editions/1/reserve-budget", {
+      method: "PATCH",
+      body: { reserveBudget: 25 }
+    });
+    expect(request).toHaveBeenNthCalledWith(2, "/admin/editions/1/required-nationality", {
+      method: "PATCH",
+      body: { requiredNationality: "NLD" }
+    });
+    expect(request).toHaveBeenNthCalledWith(3, "/admin/editions/1/double-points-stages", {
+      method: "PATCH",
+      body: { doublePointsStages: [5, 12] }
+    });
   });
 });
 

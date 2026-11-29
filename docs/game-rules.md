@@ -64,8 +64,8 @@ Configuration permissions and the locking of the reserve budget and required nat
 
 ### Final classification predictions
 
-- GR-20: In addition to the team entry and finisher-count prediction, each player must submit an ordered prediction of places 1–5 for each of three final classifications: general classification, points classification (green jersey), and mountains classification (polka dot jersey).
-- GR-21: These are separate prediction lists, not additional team positions. Players may select from all participating riders, including riders outside their team. Each rider may appear at most once within a classification's prediction list, but may appear in multiple classification lists. Prediction scoring is defined in SC-16 and SC-17 in [scoring](scoring.md).
+- GR-20: In addition to the team entry and finisher-count prediction, each player must submit an ordered prediction of places 1-5 for each of three final classifications: general classification (yellow jersey), points classification (green jersey), and mountains classification (polka dot jersey).
+- GR-21: These are separate prediction lists, not additional team positions. Players may select from all participating riders, whether or not they belong to their team. Validate rider uniqueness separately within each classification's prediction list: each rider may appear at most once in that list. Do not enforce uniqueness across the three lists together or between a prediction list and the player's team. The same rider may appear once in each of all three prediction lists and may also belong to the player's team. The 15 prediction places do not require 15 distinct riders. Prediction scoring is defined in SC-16 and SC-17 in [scoring](scoring.md).
 - GR-22: Final classification predictions use the same submission and editing deadline as the team entry under GR-03, including any permitted reopening under AD-25 in [administration](administration.md). When entry is closed, predictions are read-only. Draft saving and participation requirements follow GR-23 and GR-24.
 
 ### Drafts and participation
@@ -104,7 +104,8 @@ Entry visibility before and after the deadline is defined in UI-11–UI-13 in [u
 - A player can select a participating rider outside their team for a final classification prediction.
 - At or after the team-entry deadline, a player cannot enter or change final classification predictions unless entry has been reopened under AD-25.
 - A prediction list containing the same rider in two places is invalid.
-- The same rider may be included once in each of the three prediction lists.
+- The same rider may be included once in each of the three prediction lists, even when that rider also belongs to the player's team.
+- All three prediction lists may contain the same five distinct participating riders, in the same or different orders. This satisfies GR-21 with only five distinct riders across the 15 prediction places, including when those riders also belong to the player's team.
 - Before the deadline, a player can save a team containing fewer than 14 riders and return to complete it.
 - Before the deadline, a player can save partially filled prediction lists and return to complete them.
 - A player with no earlier accepted submitted version whose team is incomplete at the deadline is not accepted for participation, even if all prediction lists are complete.
