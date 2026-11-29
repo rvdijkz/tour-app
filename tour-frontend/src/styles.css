@@ -662,6 +662,92 @@ tbody tr:hover {
   font-size: 0.78rem;
 }
 
+.score-chip--danger {
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.entry-form-grid {
+  display: grid;
+  gap: 0.7rem;
+  margin-bottom: 0.9rem;
+}
+
+.entry-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.entry-constraint {
+  margin-bottom: 0.9rem;
+  color: #334155;
+  font-size: 0.9rem;
+}
+
+.entry-grid {
+  display: grid;
+  gap: 0.9rem;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+}
+
+.entry-team-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.entry-team-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.prediction-picker-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.prediction-picker-list li {
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 0.55rem 0.65rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.prediction-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.prediction-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  background: #eff6ff;
+  color: #1e3a8a;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  padding: 0.2rem 0.45rem;
+  font-size: 0.82rem;
+}
+
+.prediction-chip__remove {
+  padding: 0.1rem 0.45rem;
+  min-width: 1.7rem;
+  line-height: 1.1;
+}
+
 .detail-inline-list {
   margin: 0;
   padding-left: 1.1rem;

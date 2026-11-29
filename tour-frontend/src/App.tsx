@@ -3,7 +3,14 @@ import { environment } from "./config/env";
 import { FetchHttpClient } from "./api/httpClient";
 import { TokenProvider } from "./api/tokenProvider";
 import { TourApiClient } from "./api/tourApiClient";
-import type { EditionSummary, PlayerStandingDetail, RiderSummary, StandingRow } from "./api/types";
+import type {
+  ClassificationType,
+  EditionSummary,
+  EntryResponse,
+  PlayerStandingDetail,
+  RiderSummary,
+  StandingRow
+} from "./api/types";
 import {
   ALL_STAGES_FILTER,
   filterStageHistory,
@@ -44,7 +51,7 @@ import {
   type RiderSort
 } from "./ui/riderPresentation";
 
-type AppView = "standings" | "riders" | "admin";
+type AppView = "standings" | "riders" | "entry" | "admin";
 type AdminAction = "createEdition" | "entryDeadline" | "reserveBudget" | "requiredNationality" | "doublePointsStages";
 type AdminSectionKey =
   | "context"
@@ -60,11 +67,24 @@ type AdminFeedback = {
   kind: "info" | "error";
 };
 
+type EntryFeedback = {
+  message: string;
+  kind: "info" | "error";
+};
+
 const VIEW_STANDINGS: AppView = "standings";
 const VIEW_RIDERS: AppView = "riders";
+const VIEW_ENTRY: AppView = "entry";
 const VIEW_ADMIN: AppView = "admin";
 const ALL_NATIONALITIES = "ALL";
 const RIDER_PREVIEW_PLAYER_LIMIT = 8;
+const ENTRY_TEAM_SIZE = 14;
+const REQUIRED_NATIONALITY_POSITION = 11;
+const PREDICTION_CANDIDATE_LIMIT = 10;
+const TOP_PREDICTION_COUNT = 5;
+const CLASSIFICATION_GENERAL: ClassificationType = "GENERAL";
+const CLASSIFICATION_POINTS: ClassificationType = "POINTS";
+const CLASSIFICATION_MOUNTAINS: ClassificationType = "MOUNTAINS";
 
 function formatEditionLabel(year: number, stage: number): string {
   return `Edition ${year} - Stage ${stage}`;
@@ -101,6 +121,34 @@ function normalizeStageList(value: string): string {
   ).sort((left, right) => left - right);
 
   return parsedStages.join(",");
+}
+
+function isNotFoundError(error: unknown): boolean {
+  return error instanceof Error && error.message.includes("404");
+}
+
+function parsePredictionInput(value: string): number[] | null {
+  const normalized = value.trim();
+  if (normalized === "") {
+    return [];
+  }
+
+  const parts = normalized.split(",").map((part) => part.trim());
+  const parsed = parts.map((part) => Number(part));
+  if (parsed.some((riderId) => !Number.isInteger(riderId) || riderId <= 0)) {
+    return null;
+  }
+
+  const unique = Array.from(new Set(parsed));
+  if (unique.length > 5) {
+    return null;
+  }
+
+  return unique;
+}
+
+function formatPredictionInput(riderIds: number[]): string {
+  return riderIds.join(",");
 }
 
 /**
@@ -143,6 +191,19 @@ export default function App() {
   const [isLoadingAdmin, setIsLoadingAdmin] = useState<boolean>(false);
   const [activeAdminAction, setActiveAdminAction] = useState<AdminAction | null>(null);
   const [adminContext, setAdminContext] = useState<EditionSummary | null>(null);
+  const [playerEntry, setPlayerEntry] = useState<EntryResponse | null>(null);
+  const [entryTeamName, setEntryTeamName] = useState<string>("");
+  const [entrySelectedRiderIds, setEntrySelectedRiderIds] = useState<number[]>([]);
+  const [entryFinisherCountPrediction, setEntryFinisherCountPrediction] = useState<string>("");
+  const [generalPredictionInput, setGeneralPredictionInput] = useState<string>("");
+  const [pointsPredictionInput, setPointsPredictionInput] = useState<string>("");
+  const [mountainsPredictionInput, setMountainsPredictionInput] = useState<string>("");
+  const [predictionRiderSearchQuery, setPredictionRiderSearchQuery] = useState<string>("");
+  const [entryFeedback, setEntryFeedback] = useState<EntryFeedback | null>(null);
+  const [isLoadingEntry, setIsLoadingEntry] = useState<boolean>(false);
+  const [isSavingEntry, setIsSavingEntry] = useState<boolean>(false);
+  const [isSavingPredictions, setIsSavingPredictions] = useState<boolean>(false);
+  const [hasSavedPredictions, setHasSavedPredictions] = useState<boolean>(false);
 
   const apiClient = useMemo(() => {
     const tokenProvider = new TokenProvider(() => null);
@@ -202,6 +263,50 @@ export default function App() {
     () => filterRiderPreviewByStage(selectedRiderScorePreview, riderPreviewStageFilter),
     [riderPreviewStageFilter, selectedRiderScorePreview]
   );
+
+  const riderById = useMemo(() => {
+    return new Map<number, RiderSummary>(riders.map((rider) => [rider.riderId, rider]));
+  }, [riders]);
+
+  const selectedEntryRiders = useMemo(() => {
+    return entrySelectedRiderIds.map((riderId) => riderById.get(riderId) ?? null);
+  }, [entrySelectedRiderIds, riderById]);
+
+  const selectedEntryValue = useMemo(() => {
+    return selectedEntryRiders.reduce((total, rider) => total + (rider?.value ?? 0), 0);
+  }, [selectedEntryRiders]);
+
+  const requiredNationalityRider = selectedEntryRiders[REQUIRED_NATIONALITY_POSITION - 1];
+  const hasRequiredNationalityAtPosition =
+    adminContext !== null && requiredNationalityRider !== null && requiredNationalityRider?.nationality === adminContext.requiredNationality;
+  const canSubmitEntry = playerEntry !== null && playerEntry.status === "DRAFT" && hasSavedPredictions;
+  const predictionCandidateRiders = useMemo(() => {
+    const normalizedQuery = predictionRiderSearchQuery.trim().toLowerCase();
+    const sorted = sortRiders(riders, RIDER_SORT_VALUE_DESC);
+    if (normalizedQuery === "") {
+      return sorted.slice(0, PREDICTION_CANDIDATE_LIMIT);
+    }
+
+    return sorted
+      .filter((rider) => {
+        const normalizedName = rider.name.toLowerCase();
+        return (
+          normalizedName.includes(normalizedQuery) ||
+          String(rider.riderId).includes(normalizedQuery) ||
+          String(rider.gameRiderNumber).includes(normalizedQuery) ||
+          String(rider.raceBibNumber).includes(normalizedQuery)
+        );
+      })
+      .slice(0, PREDICTION_CANDIDATE_LIMIT);
+  }, [predictionRiderSearchQuery, riders]);
+  const topPredictionRiderIds = useMemo(() => {
+    return sortRiders(riders, RIDER_SORT_VALUE_DESC)
+      .slice(0, TOP_PREDICTION_COUNT)
+      .map((rider) => rider.riderId);
+  }, [riders]);
+  const parsedGeneralPredictionIds = useMemo(() => parsePredictionInput(generalPredictionInput), [generalPredictionInput]);
+  const parsedPointsPredictionIds = useMemo(() => parsePredictionInput(pointsPredictionInput), [pointsPredictionInput]);
+  const parsedMountainsPredictionIds = useMemo(() => parsePredictionInput(mountainsPredictionInput), [mountainsPredictionInput]);
 
   const hasActiveStandingsFilters =
     standingsPlayerQuery.trim() !== "" ||
@@ -455,6 +560,12 @@ export default function App() {
         setEditionLabel(formatEditionLabel(edition.year, edition.currentStage));
         setRiders(riderResponse.riders);
         setRiderSort(RIDER_SORT_NAME);
+      } else if (view === VIEW_ENTRY) {
+        const riderResponse = await apiClient.listRiders(edition.editionId);
+        setEditionLabel(formatEditionLabel(edition.year, edition.currentStage));
+        setRiders(riderResponse.riders);
+        await loadCurrentPlayerEntry(edition.editionId);
+        await loadCurrentPredictionsStatus(edition.editionId);
       } else {
         setEditionLabel(formatEditionLabel(edition.year, edition.currentStage));
         setAdminEditionIdInput(String(edition.editionId));
@@ -468,6 +579,13 @@ export default function App() {
         setSelectedPlayerDetail(null);
         setDetailStageFilter(ALL_STAGES_FILTER);
       } else if (view === VIEW_STANDINGS) {
+        setSelectedRider(null);
+        setSelectedRiderScorePreview([]);
+        setRiderPreviewErrorMessage("");
+        setRiderPreviewStageFilter(ALL_RIDER_PREVIEW_STAGES);
+      } else if (view === VIEW_ENTRY) {
+        setSelectedPlayerDetail(null);
+        setDetailStageFilter(ALL_STAGES_FILTER);
         setSelectedRider(null);
         setSelectedRiderScorePreview([]);
         setRiderPreviewErrorMessage("");
@@ -492,6 +610,10 @@ export default function App() {
       setRiderPreviewErrorMessage("");
       setRiderPreviewStageFilter(ALL_RIDER_PREVIEW_STAGES);
       setAdminContext(null);
+      applyEntryResponse(null);
+      applyPredictions({});
+      setHasSavedPredictions(false);
+      setEntryFeedback(null);
       setErrorMessage(`Failed to load ${view}: ${nextErrorMessage}`);
     } finally {
       setIsLoading(false);
@@ -621,6 +743,298 @@ export default function App() {
     setRiderNationalityFilter(ALL_NATIONALITIES);
     setIncludeWithdrawnRiders(true);
     await loadRiderScorePreview(selectedDetailRider, "open");
+  };
+
+  const applyEntryResponse = (entry: EntryResponse | null) => {
+    setPlayerEntry(entry);
+    setEntryTeamName(entry?.teamName ?? "");
+    setEntrySelectedRiderIds(entry?.riderIds ?? []);
+    setEntryFinisherCountPrediction(
+      entry?.finisherCountPrediction !== null && entry?.finisherCountPrediction !== undefined
+        ? String(entry.finisherCountPrediction)
+        : ""
+    );
+  };
+
+  const applyPredictions = (predictionMap: Partial<Record<ClassificationType, number[]>>) => {
+    setGeneralPredictionInput(formatPredictionInput(predictionMap[CLASSIFICATION_GENERAL] ?? []));
+    setPointsPredictionInput(formatPredictionInput(predictionMap[CLASSIFICATION_POINTS] ?? []));
+    setMountainsPredictionInput(formatPredictionInput(predictionMap[CLASSIFICATION_MOUNTAINS] ?? []));
+  };
+
+  const loadCurrentPlayerEntry = async (editionId: number) => {
+    setIsLoadingEntry(true);
+    setEntryFeedback(null);
+
+    try {
+      const entry = await apiClient.getCurrentEntry(editionId);
+      applyEntryResponse(entry);
+      setEntryFeedback({ message: `Loaded saved ${entry.status.toLowerCase()} entry.`, kind: "info" });
+    } catch (error) {
+      if (isNotFoundError(error)) {
+        applyEntryResponse(null);
+        setEntryFeedback({ message: "No saved entry found yet. Build your team and save a draft.", kind: "info" });
+      } else {
+        const nextErrorMessage = error instanceof Error ? error.message : "Unknown error";
+        setEntryFeedback({ message: `Failed to load current entry: ${nextErrorMessage}`, kind: "error" });
+      }
+    } finally {
+      setIsLoadingEntry(false);
+    }
+  };
+
+  const loadCurrentPredictionsStatus = async (editionId: number) => {
+    try {
+      const response = await apiClient.getCurrentPredictions(editionId);
+      const predictionMap: Partial<Record<ClassificationType, number[]>> = {};
+      response.predictions.forEach((prediction) => {
+        predictionMap[prediction.classification] = prediction.riderIds;
+      });
+      applyPredictions(predictionMap);
+      setHasSavedPredictions(true);
+    } catch (error) {
+      if (isNotFoundError(error)) {
+        applyPredictions({});
+        setHasSavedPredictions(false);
+      } else {
+        setHasSavedPredictions(false);
+        const nextErrorMessage = error instanceof Error ? error.message : "Unknown error";
+        setEntryFeedback({ message: `Failed to check saved predictions: ${nextErrorMessage}`, kind: "error" });
+      }
+    }
+  };
+
+  const addRiderToPrediction = (classification: ClassificationType, riderId: number) => {
+    const currentInput =
+      classification === CLASSIFICATION_GENERAL
+        ? generalPredictionInput
+        : classification === CLASSIFICATION_POINTS
+          ? pointsPredictionInput
+          : mountainsPredictionInput;
+
+    const parsed = parsePredictionInput(currentInput);
+    if (parsed === null) {
+      setEntryFeedback({
+        message: "Fix invalid prediction ids before using quick add.",
+        kind: "error"
+      });
+      return;
+    }
+
+    if (parsed.includes(riderId)) {
+      return;
+    }
+
+    if (parsed.length >= 5) {
+      setEntryFeedback({
+        message: "Each classification prediction can contain at most 5 rider ids.",
+        kind: "error"
+      });
+      return;
+    }
+
+    const nextValue = formatPredictionInput([...parsed, riderId]);
+    if (classification === CLASSIFICATION_GENERAL) {
+      setGeneralPredictionInput(nextValue);
+    } else if (classification === CLASSIFICATION_POINTS) {
+      setPointsPredictionInput(nextValue);
+    } else {
+      setMountainsPredictionInput(nextValue);
+    }
+    setEntryFeedback(null);
+  };
+
+  const applyTopPredictionPreset = (classification: ClassificationType) => {
+    const presetValue = formatPredictionInput(topPredictionRiderIds);
+    if (classification === CLASSIFICATION_GENERAL) {
+      setGeneralPredictionInput(presetValue);
+    } else if (classification === CLASSIFICATION_POINTS) {
+      setPointsPredictionInput(presetValue);
+    } else {
+      setMountainsPredictionInput(presetValue);
+    }
+    setEntryFeedback(null);
+  };
+
+  const removeRiderFromPrediction = (classification: ClassificationType, riderId: number) => {
+    const currentInput =
+      classification === CLASSIFICATION_GENERAL
+        ? generalPredictionInput
+        : classification === CLASSIFICATION_POINTS
+          ? pointsPredictionInput
+          : mountainsPredictionInput;
+
+    const parsed = parsePredictionInput(currentInput);
+    if (parsed === null) {
+      return;
+    }
+
+    const nextValue = formatPredictionInput(parsed.filter((value) => value !== riderId));
+    if (classification === CLASSIFICATION_GENERAL) {
+      setGeneralPredictionInput(nextValue);
+    } else if (classification === CLASSIFICATION_POINTS) {
+      setPointsPredictionInput(nextValue);
+    } else {
+      setMountainsPredictionInput(nextValue);
+    }
+    setEntryFeedback(null);
+  };
+
+  const savePredictionsDraft = async () => {
+    if (activeEditionId === null) {
+      setEntryFeedback({ message: "Load the current edition before saving predictions.", kind: "error" });
+      return;
+    }
+
+    const generalRiderIds = parsePredictionInput(generalPredictionInput);
+    const pointsRiderIds = parsePredictionInput(pointsPredictionInput);
+    const mountainsRiderIds = parsePredictionInput(mountainsPredictionInput);
+
+    if (generalRiderIds === null || pointsRiderIds === null || mountainsRiderIds === null) {
+      setEntryFeedback({ message: "Prediction inputs must be comma-separated positive rider ids (max 5 each).", kind: "error" });
+      return;
+    }
+
+    setIsSavingPredictions(true);
+    setEntryFeedback(null);
+    try {
+      const saved = await apiClient.savePredictions(activeEditionId, {
+        predictions: [
+          { classification: CLASSIFICATION_GENERAL, riderIds: generalRiderIds },
+          { classification: CLASSIFICATION_POINTS, riderIds: pointsRiderIds },
+          { classification: CLASSIFICATION_MOUNTAINS, riderIds: mountainsRiderIds }
+        ]
+      });
+
+      const predictionMap: Partial<Record<ClassificationType, number[]>> = {};
+      saved.predictions.forEach((prediction) => {
+        predictionMap[prediction.classification] = prediction.riderIds;
+      });
+      applyPredictions(predictionMap);
+      setHasSavedPredictions(true);
+      setEntryFeedback({ message: "Predictions saved.", kind: "info" });
+    } catch (error) {
+      const nextErrorMessage = error instanceof Error ? error.message : "Unknown error";
+      setEntryFeedback({ message: `Save predictions failed: ${nextErrorMessage}`, kind: "error" });
+    } finally {
+      setIsSavingPredictions(false);
+    }
+  };
+
+  const addRiderToEntry = (riderId: number) => {
+    setEntryFeedback(null);
+    setEntrySelectedRiderIds((previous) => {
+      if (previous.includes(riderId)) {
+        return previous;
+      }
+      if (previous.length >= ENTRY_TEAM_SIZE) {
+        setEntryFeedback({ message: `A team can contain at most ${ENTRY_TEAM_SIZE} riders.`, kind: "error" });
+        return previous;
+      }
+      return [...previous, riderId];
+    });
+  };
+
+  const removeRiderFromEntry = (positionIndex: number) => {
+    setEntryFeedback(null);
+    setEntrySelectedRiderIds((previous) => previous.filter((_, index) => index !== positionIndex));
+  };
+
+  const savePlayerEntryDraft = async () => {
+    if (activeEditionId === null || adminContext === null) {
+      setEntryFeedback({ message: "Load the current edition before saving a draft.", kind: "error" });
+      return;
+    }
+
+    const normalizedTeamName = entryTeamName.trim();
+    if (normalizedTeamName === "") {
+      setEntryFeedback({ message: "Team name is required.", kind: "error" });
+      return;
+    }
+
+    if (entrySelectedRiderIds.length !== ENTRY_TEAM_SIZE) {
+      setEntryFeedback({ message: `Select exactly ${ENTRY_TEAM_SIZE} riders before saving.`, kind: "error" });
+      return;
+    }
+
+    if (selectedEntryValue > adminContext.reserveBudget) {
+      setEntryFeedback({
+        message: `Team value ${selectedEntryValue} exceeds reserve budget ${adminContext.reserveBudget}.`,
+        kind: "error"
+      });
+      return;
+    }
+
+    if (requiredNationalityRider === null || requiredNationalityRider === undefined) {
+      setEntryFeedback({ message: `Position ${REQUIRED_NATIONALITY_POSITION} must be filled.`, kind: "error" });
+      return;
+    }
+
+    if (!hasRequiredNationalityAtPosition) {
+      setEntryFeedback({
+        message: `Position ${REQUIRED_NATIONALITY_POSITION} must have nationality ${adminContext.requiredNationality}.`,
+        kind: "error"
+      });
+      return;
+    }
+
+    let parsedFinisherCountPrediction: number | null = null;
+    const normalizedFinisherCountPrediction = entryFinisherCountPrediction.trim();
+    if (normalizedFinisherCountPrediction !== "") {
+      const parsedValue = Number(normalizedFinisherCountPrediction);
+      if (!Number.isInteger(parsedValue) || parsedValue < 0) {
+        setEntryFeedback({ message: "Finisher count prediction must be a non-negative integer.", kind: "error" });
+        return;
+      }
+      parsedFinisherCountPrediction = parsedValue;
+    }
+
+    setIsSavingEntry(true);
+    setEntryFeedback(null);
+    try {
+      const savedEntry = await apiClient.saveEntryDraft(activeEditionId, {
+        teamName: normalizedTeamName,
+        riderIds: entrySelectedRiderIds,
+        finisherCountPrediction: parsedFinisherCountPrediction
+      });
+      applyEntryResponse(savedEntry);
+      setEntryFeedback({ message: "Draft entry saved.", kind: "info" });
+    } catch (error) {
+      const nextErrorMessage = error instanceof Error ? error.message : "Unknown error";
+      setEntryFeedback({ message: `Save draft failed: ${nextErrorMessage}`, kind: "error" });
+    } finally {
+      setIsSavingEntry(false);
+    }
+  };
+
+  const submitPlayerEntry = async () => {
+    if (activeEditionId === null) {
+      setEntryFeedback({ message: "Load the current edition before submitting.", kind: "error" });
+      return;
+    }
+
+    if (playerEntry === null) {
+      setEntryFeedback({ message: "Save your draft entry before submitting.", kind: "error" });
+      return;
+    }
+
+    if (!hasSavedPredictions) {
+      setEntryFeedback({ message: "Save predictions before submitting your entry.", kind: "error" });
+      return;
+    }
+
+    setIsSavingEntry(true);
+    setEntryFeedback(null);
+    try {
+      const submittedEntry = await apiClient.submitEntry(activeEditionId);
+      applyEntryResponse(submittedEntry);
+      setEntryFeedback({ message: "Entry submitted.", kind: "info" });
+    } catch (error) {
+      const nextErrorMessage = error instanceof Error ? error.message : "Unknown error";
+      setEntryFeedback({ message: `Submit entry failed: ${nextErrorMessage}`, kind: "error" });
+    } finally {
+      setIsSavingEntry(false);
+    }
   };
 
   const parseAdminEditionId = (action: AdminAction): number | null => {
@@ -885,6 +1299,18 @@ export default function App() {
             </button>
             <button
               type="button"
+              className={`view-toggle__button ${activeView === VIEW_ENTRY ? "view-toggle__button--active" : ""}`}
+              onClick={() => {
+                void loadCurrentEditionData(VIEW_ENTRY);
+              }}
+              disabled={isLoading}
+              role="tab"
+              aria-selected={activeView === VIEW_ENTRY}
+            >
+              My Team
+            </button>
+            <button
+              type="button"
               className={`view-toggle__button ${activeView === VIEW_ADMIN ? "view-toggle__button--active" : ""}`}
               onClick={() => {
                 void loadCurrentEditionData(VIEW_ADMIN);
@@ -916,6 +1342,10 @@ export default function App() {
                     ? riders.length > 0
                       ? "Refresh Riders"
                       : "Load Riders"
+                    : activeView === VIEW_ENTRY
+                      ? activeEditionId !== null
+                        ? "Refresh My Team"
+                        : "Load My Team"
                     : activeEditionId !== null
                       ? "Refresh Admin Context"
                       : "Load Admin Context"}
@@ -963,6 +1393,10 @@ export default function App() {
             <p className="status-card__value">
               {isLoadingDetail
                 ? "Loading player detail..."
+                : activeView === VIEW_ENTRY
+                  ? playerEntry !== null
+                    ? `Entry status ${playerEntry.status}`
+                    : "No team entry saved"
                 : selectedPlayerDetail !== null
                   ? `Showing ${selectedPlayerDetail.player.playerName}`
                   : "No player selected"}
@@ -988,6 +1422,12 @@ export default function App() {
       {activeView === VIEW_ADMIN && activeEditionId === null && errorMessage === "" && !isLoading && (
         <p className="message message--info">
           Click <strong>Load Admin Context</strong> to resolve the current edition before applying admin updates.
+        </p>
+      )}
+
+      {activeView === VIEW_ENTRY && activeEditionId === null && errorMessage === "" && !isLoading && (
+        <p className="message message--info">
+          Click <strong>Load My Team</strong> to open the rider catalog and your current entry draft.
         </p>
       )}
 
@@ -1270,7 +1710,7 @@ export default function App() {
                     {hasActiveRiderPreviewStageFilter && (
                       <button
                         type="button"
-                        className="small-button"
+                        className="small-button prediction-chip__remove"
                         onClick={() => {
                           setRiderPreviewStageFilter(ALL_RIDER_PREVIEW_STAGES);
                         }}
@@ -1346,6 +1786,379 @@ export default function App() {
               )}
             </section>
           )}
+        </section>
+      )}
+
+      {activeView === VIEW_ENTRY && activeEditionId !== null && adminContext !== null && (
+        <section className="panel">
+          <div className="panel__header">
+            <div>
+              <h2 className="panel__title">My Team Entry</h2>
+              <p className="panel__subtitle">Select {ENTRY_TEAM_SIZE} riders and save your draft before final submission.</p>
+            </div>
+            <div className="panel__chips">
+              <span className="score-chip">
+                {entrySelectedRiderIds.length}/{ENTRY_TEAM_SIZE} selected
+              </span>
+              <span className={`score-chip ${selectedEntryValue > adminContext.reserveBudget ? "score-chip--danger" : ""}`}>
+                Value {selectedEntryValue}/{adminContext.reserveBudget}
+              </span>
+            </div>
+          </div>
+
+          <div className="entry-form-grid">
+            <label className="rider-filter">
+              <span>Team name</span>
+              <input
+                type="text"
+                maxLength={64}
+                value={entryTeamName}
+                onChange={(event) => {
+                  setEntryTeamName(event.target.value);
+                }}
+                placeholder="My Tour Team"
+              />
+            </label>
+
+            <label className="rider-filter">
+              <span>Finisher count prediction (optional)</span>
+              <input
+                type="number"
+                min={0}
+                step={1}
+                value={entryFinisherCountPrediction}
+                onChange={(event) => {
+                  setEntryFinisherCountPrediction(event.target.value);
+                }}
+                placeholder="e.g. 147"
+              />
+            </label>
+
+            <div className="entry-form-actions">
+              <button
+                type="button"
+                className="small-button"
+                disabled={isSavingEntry || isLoadingEntry || isSavingPredictions}
+                onClick={() => {
+                  void savePlayerEntryDraft();
+                }}
+              >
+                {isSavingEntry ? "Saving..." : "Save draft"}
+              </button>
+              <button
+                type="button"
+                className="small-button"
+                disabled={isSavingEntry || isLoadingEntry || isSavingPredictions || !canSubmitEntry}
+                onClick={() => {
+                  void submitPlayerEntry();
+                }}
+              >
+                Submit entry
+              </button>
+              <button
+                type="button"
+                className="small-button"
+                disabled={isSavingEntry || isLoadingEntry || isSavingPredictions}
+                onClick={() => {
+                  setEntryFeedback(null);
+                  applyEntryResponse(null);
+                  applyPredictions({});
+                  setPredictionRiderSearchQuery("");
+                  setHasSavedPredictions(false);
+                }}
+              >
+                Clear form
+              </button>
+            </div>
+          </div>
+
+          <p className="entry-constraint">
+            Position {REQUIRED_NATIONALITY_POSITION} must be nationality {adminContext.requiredNationality}. Current: {requiredNationalityRider?.nationality ?? "-"}
+          </p>
+
+          <section className="list-card">
+            <h3>Predictions draft</h3>
+            <p className="panel__subtitle">Use comma-separated rider ids (max 5 per classification).</p>
+            <div className="entry-form-grid">
+              <div className="entry-form-actions">
+                <button
+                  type="button"
+                  className="small-button"
+                  disabled={isLoadingEntry || isSavingPredictions || isSavingEntry || topPredictionRiderIds.length === 0}
+                  onClick={() => {
+                    applyTopPredictionPreset(CLASSIFICATION_GENERAL);
+                  }}
+                >
+                  Top picks G
+                </button>
+                <button
+                  type="button"
+                  className="small-button"
+                  disabled={isLoadingEntry || isSavingPredictions || isSavingEntry || topPredictionRiderIds.length === 0}
+                  onClick={() => {
+                    applyTopPredictionPreset(CLASSIFICATION_POINTS);
+                  }}
+                >
+                  Top picks P
+                </button>
+                <button
+                  type="button"
+                  className="small-button"
+                  disabled={isLoadingEntry || isSavingPredictions || isSavingEntry || topPredictionRiderIds.length === 0}
+                  onClick={() => {
+                    applyTopPredictionPreset(CLASSIFICATION_MOUNTAINS);
+                  }}
+                >
+                  Top picks M
+                </button>
+              </div>
+              <label className="rider-filter">
+                <span>General classification ids</span>
+                <input
+                  type="text"
+                  value={generalPredictionInput}
+                  onChange={(event) => {
+                    setGeneralPredictionInput(event.target.value);
+                  }}
+                  placeholder="1,2,3,4,5"
+                />
+              </label>
+              {parsedGeneralPredictionIds === null ? (
+                <p className="entry-constraint">General ids input is invalid.</p>
+              ) : parsedGeneralPredictionIds.length > 0 ? (
+                <div className="prediction-chip-list" aria-label="General prediction riders">
+                  {parsedGeneralPredictionIds.map((riderId) => (
+                    <span className="prediction-chip" key={`chip-general-${riderId}`}>
+                      {riderById.get(riderId)?.name ?? `Rider ${riderId}`} ({riderId})
+                      <button
+                        type="button"
+                        className="small-button prediction-chip__remove"
+                        aria-label={`Remove rider ${riderId} from General prediction`}
+                        onClick={() => {
+                          removeRiderFromPrediction(CLASSIFICATION_GENERAL, riderId);
+                        }}
+                      >
+                        x
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              <label className="rider-filter">
+                <span>Points classification ids</span>
+                <input
+                  type="text"
+                  value={pointsPredictionInput}
+                  onChange={(event) => {
+                    setPointsPredictionInput(event.target.value);
+                  }}
+                  placeholder="11,12,13,14,15"
+                />
+              </label>
+              {parsedPointsPredictionIds === null ? (
+                <p className="entry-constraint">Points ids input is invalid.</p>
+              ) : parsedPointsPredictionIds.length > 0 ? (
+                <div className="prediction-chip-list" aria-label="Points prediction riders">
+                  {parsedPointsPredictionIds.map((riderId) => (
+                    <span className="prediction-chip" key={`chip-points-${riderId}`}>
+                      {riderById.get(riderId)?.name ?? `Rider ${riderId}`} ({riderId})
+                      <button
+                        type="button"
+                        className="small-button prediction-chip__remove"
+                        aria-label={`Remove rider ${riderId} from Points prediction`}
+                        onClick={() => {
+                          removeRiderFromPrediction(CLASSIFICATION_POINTS, riderId);
+                        }}
+                      >
+                        x
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              <label className="rider-filter">
+                <span>Mountains classification ids</span>
+                <input
+                  type="text"
+                  value={mountainsPredictionInput}
+                  onChange={(event) => {
+                    setMountainsPredictionInput(event.target.value);
+                  }}
+                  placeholder="21,22,23,24,25"
+                />
+              </label>
+              {parsedMountainsPredictionIds === null ? (
+                <p className="entry-constraint">Mountains ids input is invalid.</p>
+              ) : parsedMountainsPredictionIds.length > 0 ? (
+                <div className="prediction-chip-list" aria-label="Mountains prediction riders">
+                  {parsedMountainsPredictionIds.map((riderId) => (
+                    <span className="prediction-chip" key={`chip-mountains-${riderId}`}>
+                      {riderById.get(riderId)?.name ?? `Rider ${riderId}`} ({riderId})
+                      <button
+                        type="button"
+                        className="small-button prediction-chip__remove"
+                        aria-label={`Remove rider ${riderId} from Mountains prediction`}
+                        onClick={() => {
+                          removeRiderFromPrediction(CLASSIFICATION_MOUNTAINS, riderId);
+                        }}
+                      >
+                        x
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+              <label className="rider-filter">
+                <span>Find rider for quick add</span>
+                <input
+                  type="search"
+                  value={predictionRiderSearchQuery}
+                  onChange={(event) => {
+                    setPredictionRiderSearchQuery(event.target.value);
+                  }}
+                  placeholder="Search name, rider id, game #, or bib"
+                />
+              </label>
+              {predictionCandidateRiders.length > 0 ? (
+                <ul className="prediction-picker-list">
+                  {predictionCandidateRiders.map((rider) => (
+                    <li key={`prediction-picker-${rider.riderId}`}>
+                      <span>
+                        #{rider.riderId} {rider.name} ({rider.nationality})
+                      </span>
+                      <div className="entry-form-actions">
+                        <button
+                          type="button"
+                          className="small-button"
+                          disabled={isLoadingEntry || isSavingPredictions || isSavingEntry}
+                          onClick={() => {
+                            addRiderToPrediction(CLASSIFICATION_GENERAL, rider.riderId);
+                          }}
+                        >
+                          Add G
+                        </button>
+                        <button
+                          type="button"
+                          className="small-button"
+                          disabled={isLoadingEntry || isSavingPredictions || isSavingEntry}
+                          onClick={() => {
+                            addRiderToPrediction(CLASSIFICATION_POINTS, rider.riderId);
+                          }}
+                        >
+                          Add P
+                        </button>
+                        <button
+                          type="button"
+                          className="small-button"
+                          disabled={isLoadingEntry || isSavingPredictions || isSavingEntry}
+                          onClick={() => {
+                            addRiderToPrediction(CLASSIFICATION_MOUNTAINS, rider.riderId);
+                          }}
+                        >
+                          Add M
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="empty-state">No riders match the prediction quick-add search.</p>
+              )}
+              <div className="entry-form-actions">
+                <button
+                  type="button"
+                  className="small-button"
+                  disabled={isLoadingEntry || isSavingPredictions || isSavingEntry}
+                  onClick={() => {
+                    void savePredictionsDraft();
+                  }}
+                >
+                  {isSavingPredictions ? "Saving..." : "Save predictions"}
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {!hasSavedPredictions && <p className="entry-constraint">Submit is disabled until you save predictions.</p>}
+
+          {entryFeedback !== null && (
+            <p className={`message ${entryFeedback.kind === "error" ? "message--error" : "message--info"}`}>{entryFeedback.message}</p>
+          )}
+
+          <div className="entry-grid">
+            <section className="list-card">
+              <h3>Selected team</h3>
+              {entrySelectedRiderIds.length > 0 ? (
+                <ol className="entry-team-list">
+                  {selectedEntryRiders.map((rider, index) => (
+                    <li key={`entry-position-${index + 1}`}>
+                      <div>
+                        <strong>{index + 1}.</strong>{" "}
+                        {rider !== null ? `${rider.name} (${rider.nationality}) - ${rider.value}` : "Unknown rider"}
+                      </div>
+                      <button
+                        type="button"
+                        className="small-button"
+                        onClick={() => {
+                          removeRiderFromEntry(index);
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="empty-state">No riders selected yet.</p>
+              )}
+            </section>
+
+            <section className="list-card">
+              <h3>Available riders</h3>
+              {riders.length > 0 ? (
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Name</th>
+                        <th>Nationality</th>
+                        <th>Value</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sortRiders(riders, RIDER_SORT_VALUE_DESC).map((rider) => {
+                        const alreadySelected = entrySelectedRiderIds.includes(rider.riderId);
+                        const canAdd = !alreadySelected && entrySelectedRiderIds.length < ENTRY_TEAM_SIZE;
+
+                        return (
+                          <tr key={`entry-rider-${rider.riderId}`}>
+                            <td>{rider.name}</td>
+                            <td>{rider.nationality}</td>
+                            <td>{rider.value}</td>
+                            <td className="button-cell">
+                              <button
+                                type="button"
+                                className={`small-button ${alreadySelected ? "small-button--active" : ""}`}
+                                disabled={!canAdd}
+                                onClick={() => {
+                                  addRiderToEntry(rider.riderId);
+                                }}
+                              >
+                                {alreadySelected ? "Selected" : "Add"}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="empty-state">No riders available for this edition.</p>
+              )}
+            </section>
+          </div>
         </section>
       )}
 

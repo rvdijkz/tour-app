@@ -8,6 +8,11 @@ function renderAdminView(): void {
   render(<App />);
 }
 
+function renderEntryView(): void {
+  window.history.replaceState(null, "", "/?view=entry");
+  render(<App />);
+}
+
 function getInputByLabel(labelText: string): HTMLInputElement {
   return screen.getByLabelText(labelText, { selector: "input" }) as HTMLInputElement;
 }
@@ -315,6 +320,314 @@ describe("App admin MVP flows", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("App player entry flows", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    window.history.replaceState(null, "", "/");
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("loads the entry view and handles missing saved entry", async () => {
+    vi.spyOn(TourApiClient.prototype, "getCurrentEdition").mockResolvedValue({
+      editionId: 1,
+      year: 2027,
+      entryDeadline: "2027-07-01T12:00:00Z",
+      reserveBudget: 30,
+      requiredNationality: "FRA",
+      currentStage: 0,
+      doublePointsStages: [5, 12]
+    });
+    vi.spyOn(TourApiClient.prototype, "listRiders").mockResolvedValue({
+      editionId: 1,
+      riders: []
+    });
+    vi.spyOn(TourApiClient.prototype, "getCurrentEntry").mockRejectedValue(new Error("API request failed: 404 Not Found"));
+    vi.spyOn(TourApiClient.prototype, "getCurrentPredictions").mockRejectedValue(new Error("API request failed: 404 Not Found"));
+
+    renderEntryView();
+
+    fireEvent.click(screen.getByRole("button", { name: "Load My Team" }));
+
+    expect(await screen.findByText("No saved entry found yet. Build your team and save a draft.")).toBeDefined();
+    expect(screen.getByRole("heading", { name: "My Team Entry" })).toBeDefined();
+    expect(screen.getByText("Submit is disabled until you save predictions.")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Submit entry" })).toHaveProperty("disabled", true);
+  });
+
+  it("saves a draft with selected riders", async () => {
+    const riders = Array.from({ length: 14 }, (_, index) => ({
+      riderId: index + 1,
+      gameRiderNumber: index + 1,
+      raceBibNumber: index + 1,
+      name: `Rider ${index + 1}`,
+      value: 86 - index,
+      nationality: "FRA",
+      withdrawn: false
+    }));
+
+    vi.spyOn(TourApiClient.prototype, "getCurrentEdition").mockResolvedValue({
+      editionId: 1,
+      year: 2027,
+      entryDeadline: "2027-07-01T12:00:00Z",
+      reserveBudget: 1200,
+      requiredNationality: "FRA",
+      currentStage: 0,
+      doublePointsStages: [5, 12]
+    });
+    vi.spyOn(TourApiClient.prototype, "listRiders").mockResolvedValue({
+      editionId: 1,
+      riders
+    });
+    vi.spyOn(TourApiClient.prototype, "getCurrentEntry").mockRejectedValue(new Error("API request failed: 404 Not Found"));
+    vi.spyOn(TourApiClient.prototype, "getCurrentPredictions").mockResolvedValue({
+      editionId: 1,
+      playerId: 101,
+      predictions: []
+    });
+    const saveDraftSpy = vi.spyOn(TourApiClient.prototype, "saveEntryDraft").mockResolvedValue({
+      editionId: 1,
+      playerId: 101,
+      status: "DRAFT",
+      teamName: "Local Team",
+      riderIds: riders.map((rider) => rider.riderId),
+      finisherCountPrediction: 140,
+      submittedAt: null
+    });
+
+    renderEntryView();
+
+    fireEvent.click(screen.getByRole("button", { name: "Load My Team" }));
+    await screen.findByRole("heading", { name: "My Team Entry" });
+
+    fireEvent.change(screen.getByLabelText("Team name", { selector: "input" }), { target: { value: "Local Team" } });
+    fireEvent.change(screen.getByLabelText("Finisher count prediction (optional)", { selector: "input" }), {
+      target: { value: "140" }
+    });
+
+    const addButtons = screen.getAllByRole("button", { name: "Add" });
+    addButtons.forEach((button) => {
+      fireEvent.click(button);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+
+    await waitFor(() => {
+      expect(saveDraftSpy).toHaveBeenCalledWith(1, {
+        teamName: "Local Team",
+        riderIds: riders.map((rider) => rider.riderId),
+        finisherCountPrediction: 140
+      });
+    });
+    expect(await screen.findByText("Draft entry saved.")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Submit entry" })).toHaveProperty("disabled", false);
+  });
+
+  it("saves predictions draft from my team view", async () => {
+    vi.spyOn(TourApiClient.prototype, "getCurrentEdition").mockResolvedValue({
+      editionId: 1,
+      year: 2027,
+      entryDeadline: "2027-07-01T12:00:00Z",
+      reserveBudget: 30,
+      requiredNationality: "FRA",
+      currentStage: 0,
+      doublePointsStages: [5, 12]
+    });
+    vi.spyOn(TourApiClient.prototype, "listRiders").mockResolvedValue({
+      editionId: 1,
+      riders: []
+    });
+    vi.spyOn(TourApiClient.prototype, "getCurrentEntry").mockRejectedValue(new Error("API request failed: 404 Not Found"));
+    vi.spyOn(TourApiClient.prototype, "getCurrentPredictions").mockRejectedValue(new Error("API request failed: 404 Not Found"));
+    const savePredictionsSpy = vi.spyOn(TourApiClient.prototype, "savePredictions").mockResolvedValue({
+      editionId: 1,
+      playerId: 101,
+      predictions: [
+        { classification: "GENERAL", riderIds: [1, 2, 3] },
+        { classification: "POINTS", riderIds: [4, 5] },
+        { classification: "MOUNTAINS", riderIds: [6] }
+      ]
+    });
+
+    renderEntryView();
+
+    fireEvent.click(screen.getByRole("button", { name: "Load My Team" }));
+    await screen.findByRole("heading", { name: "My Team Entry" });
+
+    fireEvent.change(screen.getByLabelText("General classification ids", { selector: "input" }), {
+      target: { value: "1,2,3" }
+    });
+    fireEvent.change(screen.getByLabelText("Points classification ids", { selector: "input" }), {
+      target: { value: "4,5" }
+    });
+    fireEvent.change(screen.getByLabelText("Mountains classification ids", { selector: "input" }), {
+      target: { value: "6" }
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save predictions" }));
+
+    await waitFor(() => {
+      expect(savePredictionsSpy).toHaveBeenCalledWith(1, {
+        predictions: [
+          { classification: "GENERAL", riderIds: [1, 2, 3] },
+          { classification: "POINTS", riderIds: [4, 5] },
+          { classification: "MOUNTAINS", riderIds: [6] }
+        ]
+      });
+    });
+    expect(await screen.findByText("Predictions saved.")).toBeDefined();
+    expect(screen.queryByText("Submit is disabled until you save predictions.")).toBeNull();
+  });
+
+  it("quick-add buttons append rider ids to prediction inputs", async () => {
+    vi.spyOn(TourApiClient.prototype, "getCurrentEdition").mockResolvedValue({
+      editionId: 1,
+      year: 2027,
+      entryDeadline: "2027-07-01T12:00:00Z",
+      reserveBudget: 30,
+      requiredNationality: "FRA",
+      currentStage: 0,
+      doublePointsStages: [5, 12]
+    });
+    vi.spyOn(TourApiClient.prototype, "listRiders").mockResolvedValue({
+      editionId: 1,
+      riders: [
+        {
+          riderId: 42,
+          gameRiderNumber: 42,
+          raceBibNumber: 42,
+          name: "Quick Add Rider",
+          value: 6,
+          nationality: "FRA",
+          withdrawn: false
+        }
+      ]
+    });
+    vi.spyOn(TourApiClient.prototype, "getCurrentEntry").mockRejectedValue(new Error("API request failed: 404 Not Found"));
+    vi.spyOn(TourApiClient.prototype, "getCurrentPredictions").mockRejectedValue(new Error("API request failed: 404 Not Found"));
+
+    renderEntryView();
+
+    fireEvent.click(screen.getByRole("button", { name: "Load My Team" }));
+    await screen.findByRole("heading", { name: "My Team Entry" });
+
+    fireEvent.change(screen.getByLabelText("Find rider for quick add", { selector: "input" }), {
+      target: { value: "Quick" }
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add G" }));
+    expect((screen.getByLabelText("General classification ids", { selector: "input" }) as HTMLInputElement).value).toBe("42");
+    expect(screen.getByText("Quick Add Rider (42)")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add P" }));
+    expect((screen.getByLabelText("Points classification ids", { selector: "input" }) as HTMLInputElement).value).toBe("42");
+
+    fireEvent.click(screen.getByRole("button", { name: "Add M" }));
+    expect((screen.getByLabelText("Mountains classification ids", { selector: "input" }) as HTMLInputElement).value).toBe("42");
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove rider 42 from General prediction" }));
+    expect((screen.getByLabelText("General classification ids", { selector: "input" }) as HTMLInputElement).value).toBe("");
+  });
+
+  it("top-picks buttons fill prediction inputs with highest-value rider ids", async () => {
+    vi.spyOn(TourApiClient.prototype, "getCurrentEdition").mockResolvedValue({
+      editionId: 1,
+      year: 2027,
+      entryDeadline: "2027-07-01T12:00:00Z",
+      reserveBudget: 30,
+      requiredNationality: "FRA",
+      currentStage: 0,
+      doublePointsStages: [5, 12]
+    });
+    vi.spyOn(TourApiClient.prototype, "listRiders").mockResolvedValue({
+      editionId: 1,
+      riders: [
+        { riderId: 1, gameRiderNumber: 1, raceBibNumber: 1, name: "R1", value: 10, nationality: "FRA", withdrawn: false },
+        { riderId: 2, gameRiderNumber: 2, raceBibNumber: 2, name: "R2", value: 80, nationality: "FRA", withdrawn: false },
+        { riderId: 3, gameRiderNumber: 3, raceBibNumber: 3, name: "R3", value: 20, nationality: "FRA", withdrawn: false },
+        { riderId: 4, gameRiderNumber: 4, raceBibNumber: 4, name: "R4", value: 60, nationality: "FRA", withdrawn: false },
+        { riderId: 5, gameRiderNumber: 5, raceBibNumber: 5, name: "R5", value: 50, nationality: "FRA", withdrawn: false },
+        { riderId: 6, gameRiderNumber: 6, raceBibNumber: 6, name: "R6", value: 70, nationality: "FRA", withdrawn: false }
+      ]
+    });
+    vi.spyOn(TourApiClient.prototype, "getCurrentEntry").mockRejectedValue(new Error("API request failed: 404 Not Found"));
+    vi.spyOn(TourApiClient.prototype, "getCurrentPredictions").mockRejectedValue(new Error("API request failed: 404 Not Found"));
+
+    renderEntryView();
+
+    fireEvent.click(screen.getByRole("button", { name: "Load My Team" }));
+    await screen.findByRole("heading", { name: "My Team Entry" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Top picks G" }));
+    expect((screen.getByLabelText("General classification ids", { selector: "input" }) as HTMLInputElement).value).toBe("2,6,4,5,3");
+
+    fireEvent.click(screen.getByRole("button", { name: "Top picks P" }));
+    expect((screen.getByLabelText("Points classification ids", { selector: "input" }) as HTMLInputElement).value).toBe("2,6,4,5,3");
+
+    fireEvent.click(screen.getByRole("button", { name: "Top picks M" }));
+    expect((screen.getByLabelText("Mountains classification ids", { selector: "input" }) as HTMLInputElement).value).toBe("2,6,4,5,3");
+  });
+
+  it("allows same rider across different prediction classifications", async () => {
+    vi.spyOn(TourApiClient.prototype, "getCurrentEdition").mockResolvedValue({
+      editionId: 1,
+      year: 2027,
+      entryDeadline: "2027-07-01T12:00:00Z",
+      reserveBudget: 30,
+      requiredNationality: "FRA",
+      currentStage: 0,
+      doublePointsStages: [5, 12]
+    });
+    vi.spyOn(TourApiClient.prototype, "listRiders").mockResolvedValue({
+      editionId: 1,
+      riders: [
+        { riderId: 42, gameRiderNumber: 42, raceBibNumber: 42, name: "Conflict Rider", value: 20, nationality: "FRA", withdrawn: false },
+        { riderId: 43, gameRiderNumber: 43, raceBibNumber: 43, name: "Second Rider", value: 18, nationality: "FRA", withdrawn: false }
+      ]
+    });
+    vi.spyOn(TourApiClient.prototype, "getCurrentEntry").mockRejectedValue(new Error("API request failed: 404 Not Found"));
+    vi.spyOn(TourApiClient.prototype, "getCurrentPredictions").mockRejectedValue(new Error("API request failed: 404 Not Found"));
+    const savePredictionsSpy = vi.spyOn(TourApiClient.prototype, "savePredictions").mockResolvedValue({
+      editionId: 1,
+      playerId: 101,
+      predictions: [
+        { classification: "GENERAL", riderIds: [42, 43] },
+        { classification: "POINTS", riderIds: [42] },
+        { classification: "MOUNTAINS", riderIds: [] }
+      ]
+    });
+
+    renderEntryView();
+
+    fireEvent.click(screen.getByRole("button", { name: "Load My Team" }));
+    await screen.findByRole("heading", { name: "My Team Entry" });
+
+    fireEvent.change(screen.getByLabelText("General classification ids", { selector: "input" }), {
+      target: { value: "42,43" }
+    });
+    fireEvent.change(screen.getByLabelText("Points classification ids", { selector: "input" }), {
+      target: { value: "42" }
+    });
+
+    const savePredictionsButton = screen.getByRole("button", { name: "Save predictions" });
+    expect(savePredictionsButton).toHaveProperty("disabled", false);
+    fireEvent.click(savePredictionsButton);
+
+    await waitFor(() => {
+      expect(savePredictionsSpy).toHaveBeenCalledWith(1, {
+        predictions: [
+          { classification: "GENERAL", riderIds: [42, 43] },
+          { classification: "POINTS", riderIds: [42] },
+          { classification: "MOUNTAINS", riderIds: [] }
+        ]
+      });
+    });
   });
 });
 

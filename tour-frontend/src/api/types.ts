@@ -160,3 +160,38 @@ export interface DoublePointsStagesConfigurationResponse {
   locked: boolean;
 }
 
+export type EntryStatus = "DRAFT" | "SUBMITTED";
+
+export interface SaveEntryDraftRequest {
+  teamName: string;
+  riderIds: number[];
+  finisherCountPrediction: number | null;
+}
+
+export interface EntryResponse {
+  editionId: number;
+  playerId: number;
+  status: EntryStatus;
+  teamName: string;
+  riderIds: number[];
+  finisherCountPrediction: number | null;
+  submittedAt?: string | null;
+}
+
+export type ClassificationType = "GENERAL" | "POINTS" | "MOUNTAINS";
+
+export interface ClassificationPrediction {
+  classification: ClassificationType;
+  riderIds: number[];
+}
+
+export interface SavePredictionsRequest {
+  predictions: ClassificationPrediction[];
+}
+
+export interface PredictionsResponse {
+  editionId: number;
+  playerId: number;
+  predictions: ClassificationPrediction[];
+}
+

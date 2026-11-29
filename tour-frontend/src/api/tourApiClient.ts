@@ -3,12 +3,16 @@ import type {
   CreateEditionResponse,
   DeadlineConfigurationResponse,
   DoublePointsStagesConfigurationResponse,
+  EntryResponse,
   EditionSummary,
   HealthResponse,
   PlayerStandingDetail,
+  PredictionsResponse,
   RequiredNationalityConfigurationResponse,
   ReserveBudgetConfigurationResponse,
   RiderListResponse,
+  SavePredictionsRequest,
+  SaveEntryDraftRequest,
   StandingsResponse,
   UpdateDeadlineRequest,
   UpdateDoublePointsStagesRequest,
@@ -45,6 +49,34 @@ export class TourApiClient {
 
   getPlayerStandingDetail(editionId: number, playerId: number): Promise<PlayerStandingDetail> {
     return this.httpClient.request<PlayerStandingDetail>(`/editions/${editionId}/standings/${playerId}`);
+  }
+
+  getCurrentEntry(editionId: number): Promise<EntryResponse> {
+    return this.httpClient.request<EntryResponse>(`/editions/${editionId}/entries/current`);
+  }
+
+  saveEntryDraft(editionId: number, request: SaveEntryDraftRequest): Promise<EntryResponse> {
+    return this.httpClient.request<EntryResponse>(`/editions/${editionId}/entries/draft`, {
+      method: "PUT",
+      body: request
+    });
+  }
+
+  submitEntry(editionId: number): Promise<EntryResponse> {
+    return this.httpClient.request<EntryResponse>(`/editions/${editionId}/entries/submit`, {
+      method: "POST"
+    });
+  }
+
+  getCurrentPredictions(editionId: number): Promise<PredictionsResponse> {
+    return this.httpClient.request<PredictionsResponse>(`/editions/${editionId}/predictions/current`);
+  }
+
+  savePredictions(editionId: number, request: SavePredictionsRequest): Promise<PredictionsResponse> {
+    return this.httpClient.request<PredictionsResponse>(`/editions/${editionId}/predictions`, {
+      method: "PUT",
+      body: request
+    });
   }
 
   createEdition(request: CreateEditionRequest): Promise<CreateEditionResponse> {

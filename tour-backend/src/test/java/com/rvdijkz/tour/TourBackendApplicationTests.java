@@ -122,6 +122,45 @@ class TourBackendApplicationTests {
     }
 
     @Test
+    void savePredictionsAllowsSameRiderAcrossDifferentClassifications() {
+        playerApiService.saveEntryDraft(EDITION_ID, validEntryDraftRequest());
+
+        SavePredictionsRequest request = new SavePredictionsRequest(List.of(
+            new ClassificationPrediction(ClassificationType.GENERAL, List.of(3L, 4L, 5L, 6L, 7L)),
+            new ClassificationPrediction(ClassificationType.POINTS, List.of(3L, 8L, 9L, 10L, 11L)),
+            new ClassificationPrediction(ClassificationType.MOUNTAINS, List.of(3L, 12L, 13L, 14L, 15L))
+        ));
+
+        PredictionsResponse savedPredictions = playerApiService.savePredictions(EDITION_ID, request);
+        EntryResponse submittedEntry = playerApiService.submitEntry(EDITION_ID);
+
+        assertThat(savedPredictions.getPredictions())
+            .extracting(ClassificationPrediction::getClassification, ClassificationPrediction::getRiderIds)
+            .containsExactly(
+                tuple(ClassificationType.GENERAL, List.of(3L, 4L, 5L, 6L, 7L)),
+                tuple(ClassificationType.POINTS, List.of(3L, 8L, 9L, 10L, 11L)),
+                tuple(ClassificationType.MOUNTAINS, List.of(3L, 12L, 13L, 14L, 15L))
+            );
+        assertThat(submittedEntry.getStatus()).isEqualTo(EntryStatus.SUBMITTED);
+    }
+
+    @Test
+    void savePredictionsRejectsDuplicateRiderWithinSameClassification() {
+        playerApiService.saveEntryDraft(EDITION_ID, validEntryDraftRequest());
+
+        SavePredictionsRequest request = new SavePredictionsRequest(List.of(
+            new ClassificationPrediction(ClassificationType.GENERAL, List.of(3L, 3L, 5L, 6L, 7L)),
+            new ClassificationPrediction(ClassificationType.POINTS, List.of(8L, 9L, 10L, 11L, 12L)),
+            new ClassificationPrediction(ClassificationType.MOUNTAINS, List.of(13L, 14L, 15L, 16L, 17L))
+        ));
+
+        assertThatThrownBy(() -> playerApiService.savePredictions(EDITION_ID, request))
+            .isInstanceOf(ApiException.class)
+            .extracting(error -> ((ApiException) error).getCode())
+            .isEqualTo("DUPLICATE_PREDICTION_RIDER");
+    }
+
+    @Test
     void updateReserveBudgetIsLockedAfterFirstSavedTeam() {
         playerApiService.saveEntryDraft(EDITION_ID, validEntryDraftRequest());
 

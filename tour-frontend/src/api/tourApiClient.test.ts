@@ -69,6 +69,78 @@ describe("TourApiClient", () => {
     expect(request).toHaveBeenCalledWith("/editions/1/standings/2");
   });
 
+  it("calls player entry endpoints for get, draft save, and submit", async () => {
+    const request = vi.fn().mockResolvedValue({
+      editionId: 1,
+      playerId: 2,
+      status: "DRAFT",
+      teamName: "My Team",
+      riderIds: [101],
+      finisherCountPrediction: 142,
+      submittedAt: null
+    });
+
+    const client = new TourApiClient({ request } as unknown as HttpClient);
+
+    await client.getCurrentEntry(1);
+    await client.saveEntryDraft(1, { teamName: "My Team", riderIds: [101], finisherCountPrediction: 142 });
+    await client.submitEntry(1);
+
+    expect(request).toHaveBeenNthCalledWith(1, "/editions/1/entries/current");
+    expect(request).toHaveBeenNthCalledWith(2, "/editions/1/entries/draft", {
+      method: "PUT",
+      body: { teamName: "My Team", riderIds: [101], finisherCountPrediction: 142 }
+    });
+    expect(request).toHaveBeenNthCalledWith(3, "/editions/1/entries/submit", {
+      method: "POST"
+    });
+  });
+
+  it("calls current predictions endpoint for the given edition", async () => {
+    const request = vi.fn().mockResolvedValue({
+      editionId: 1,
+      playerId: 2,
+      predictions: []
+    });
+
+    const client = new TourApiClient({ request } as unknown as HttpClient);
+
+    await client.getCurrentPredictions(1);
+
+    expect(request).toHaveBeenCalledWith("/editions/1/predictions/current");
+  });
+
+  it("calls save predictions endpoint for the given edition", async () => {
+    const request = vi.fn().mockResolvedValue({
+      editionId: 1,
+      playerId: 2,
+      predictions: []
+    });
+
+    const client = new TourApiClient({ request } as unknown as HttpClient);
+
+    await client.savePredictions(1, {
+      predictions: [
+        {
+          classification: "GENERAL",
+          riderIds: [1, 2, 3, 4, 5]
+        }
+      ]
+    });
+
+    expect(request).toHaveBeenCalledWith("/editions/1/predictions", {
+      method: "PUT",
+      body: {
+        predictions: [
+          {
+            classification: "GENERAL",
+            riderIds: [1, 2, 3, 4, 5]
+          }
+        ]
+      }
+    });
+  });
+
   it("calls create edition admin endpoint", async () => {
     const request = vi.fn().mockResolvedValue({
       editionId: 2,
