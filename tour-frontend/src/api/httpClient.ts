@@ -21,6 +21,15 @@ export interface HttpClientDependencies {
   tokenProvider: TokenProvider;
 }
 
+type ApiErrorPayload = {
+  code?: unknown;
+  message?: unknown;
+};
+
+function isApiErrorPayload(value: unknown): value is ApiErrorPayload {
+  return typeof value === "object" && value !== null;
+}
+
 export class FetchHttpClient implements HttpClient {
   private readonly baseUrl: string;
   private readonly tokenProvider: TokenProvider;
@@ -50,11 +59,19 @@ export class FetchHttpClient implements HttpClient {
       body: options.body === undefined ? undefined : JSON.stringify(options.body)
     });
 
+    const responseBody: unknown = await response.json().catch(() => null);
+
     if (!response.ok) {
-      throw new Error(`API request failed: ${response.status} ${response.statusText}`);
+      const errorPayload = isApiErrorPayload(responseBody) ? responseBody : {};
+      const errorDetails = [
+        typeof errorPayload.code === "string" ? errorPayload.code : null,
+        typeof errorPayload.message === "string" ? errorPayload.message : null
+      ].filter((detail): detail is string => detail !== null);
+      const detailsSuffix = errorDetails.length > 0 ? ` — ${errorDetails.join(": ")}` : "";
+      throw new Error(`API request failed: ${response.status} ${response.statusText}${detailsSuffix}`);
     }
 
-    return response.json() as Promise<TResponse>;
+    return responseBody as TResponse;
   }
 }
 

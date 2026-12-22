@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { environment } from "./config/env";
 import { FetchHttpClient } from "./api/httpClient";
 import { TokenProvider } from "./api/tokenProvider";
@@ -7,8 +8,11 @@ import type {
   ClassificationType,
   EditionSummary,
   EntryResponse,
+  PredictionsResponse,
   PlayerStandingDetail,
+  PlayerProfileResponse,
   RiderSummary,
+  SavePredictionsRequest,
   StandingRow
 } from "./api/types";
 import {
@@ -72,19 +76,32 @@ type EntryFeedback = {
   kind: "info" | "error";
 };
 
+type PredictionSlots = Record<ClassificationType, (number | null)[]>;
+type PredictionTarget = { classification: ClassificationType; position: number };
+
 const VIEW_STANDINGS: AppView = "standings";
 const VIEW_RIDERS: AppView = "riders";
 const VIEW_ENTRY: AppView = "entry";
 const VIEW_ADMIN: AppView = "admin";
 const ALL_NATIONALITIES = "ALL";
 const RIDER_PREVIEW_PLAYER_LIMIT = 8;
-const ENTRY_TEAM_SIZE = 14;
-const REQUIRED_NATIONALITY_POSITION = 11;
+const MAIN_TEAM_LAST_POSITION = 11;
+const RESERVE_START_POSITION = MAIN_TEAM_LAST_POSITION + 1;
+const KLUNS_POSITION = 14;
+const ENTRY_TEAM_SIZE = KLUNS_POSITION;
+const MAIN_TEAM_BUDGET = 100;
+const REQUIRED_NATIONALITY_POSITION = MAIN_TEAM_LAST_POSITION;
 const PREDICTION_CANDIDATE_LIMIT = 10;
 const TOP_PREDICTION_COUNT = 5;
+const DISPLAY_NAME_MAX_LENGTH = 120;
 const CLASSIFICATION_GENERAL: ClassificationType = "GENERAL";
 const CLASSIFICATION_POINTS: ClassificationType = "POINTS";
 const CLASSIFICATION_MOUNTAINS: ClassificationType = "MOUNTAINS";
+const PREDICTION_CLASSIFICATIONS: { type: ClassificationType; label: string }[] = [
+  { type: CLASSIFICATION_GENERAL, label: "General" },
+  { type: CLASSIFICATION_POINTS, label: "Points" },
+  { type: CLASSIFICATION_MOUNTAINS, label: "Mountains" }
+];
 
 function formatEditionLabel(year: number, stage: number): string {
   return `Edition ${year} - Stage ${stage}`;
@@ -127,28 +144,22 @@ function isNotFoundError(error: unknown): boolean {
   return error instanceof Error && error.message.includes("404");
 }
 
-function parsePredictionInput(value: string): number[] | null {
-  const normalized = value.trim();
-  if (normalized === "") {
-    return [];
-  }
-
-  const parts = normalized.split(",").map((part) => part.trim());
-  const parsed = parts.map((part) => Number(part));
-  if (parsed.some((riderId) => !Number.isInteger(riderId) || riderId <= 0)) {
-    return null;
-  }
-
-  const unique = Array.from(new Set(parsed));
-  if (unique.length > 5) {
-    return null;
-  }
-
-  return unique;
+function toPredictionSlots(riderIds: number[]): (number | null)[] {
+  return Array.from({ length: TOP_PREDICTION_COUNT }, (_, index) => riderIds[index] ?? null);
 }
 
-function formatPredictionInput(riderIds: number[]): string {
-  return riderIds.join(",");
+function predictionIdsForSave(slots: (number | null)[]): number[] | null {
+  let lastSelected = slots.length - 1;
+  while (lastSelected >= 0 && slots[lastSelected] === null) lastSelected--;
+  const filled = slots.slice(0, lastSelected + 1);
+  return filled.some((id) => id === null) ? null : filled.filter((id): id is number => id !== null);
+}
+
+function predictionsMatchRequest(saved: PredictionsResponse, request: SavePredictionsRequest): boolean {
+  return request.predictions.every((expected) => {
+    const persisted = saved.predictions.find((prediction) => prediction.classification === expected.classification);
+    return persisted !== undefined && JSON.stringify(persisted.riderIds) === JSON.stringify(expected.riderIds);
+  });
 }
 
 /**
@@ -180,7 +191,6 @@ export default function App() {
   const [riderPreviewStageFilter, setRiderPreviewStageFilter] = useState<RiderPreviewStageFilter>(ALL_RIDER_PREVIEW_STAGES);
   const [riderSort, setRiderSort] = useState<RiderSort>(RIDER_SORT_NAME);
   const [isDashboardStateHydrated, setIsDashboardStateHydrated] = useState<boolean>(false);
-  const [shareStateMessage, setShareStateMessage] = useState<string>("");
   const [adminEditionYear, setAdminEditionYear] = useState<string>("2027");
   const [adminEditionIdInput, setAdminEditionIdInput] = useState<string>("");
   const [adminEntryDeadline, setAdminEntryDeadline] = useState<string>("");
@@ -193,17 +203,33 @@ export default function App() {
   const [adminContext, setAdminContext] = useState<EditionSummary | null>(null);
   const [playerEntry, setPlayerEntry] = useState<EntryResponse | null>(null);
   const [entryTeamName, setEntryTeamName] = useState<string>("");
-  const [entrySelectedRiderIds, setEntrySelectedRiderIds] = useState<number[]>([]);
+  const [playerProfile, setPlayerProfile] = useState<PlayerProfileResponse | null>(null);
+  const [playerDisplayName, setPlayerDisplayName] = useState<string>("");
+  const [isLoadingProfile, setIsLoadingProfile] = useState<boolean>(false);
+  const [profileFeedback, setProfileFeedback] = useState<EntryFeedback | null>(null);
+  const [entrySelectedRiderIds, setEntrySelectedRiderIds] = useState<(number | null)[]>(
+    () => Array(ENTRY_TEAM_SIZE).fill(null)
+  );
+  const [entryTargetPosition, setEntryTargetPosition] = useState<number>(0);
+  const [entryRiderSearchQuery, setEntryRiderSearchQuery] = useState<string>("");
+  const [isAvailableRidersOpen, setIsAvailableRidersOpen] = useState<boolean>(false);
+  const availableRidersDialogRef = useRef<HTMLDivElement>(null);
+  const availableRidersTriggerRef = useRef<HTMLButtonElement>(null);
   const [entryFinisherCountPrediction, setEntryFinisherCountPrediction] = useState<string>("");
-  const [generalPredictionInput, setGeneralPredictionInput] = useState<string>("");
-  const [pointsPredictionInput, setPointsPredictionInput] = useState<string>("");
-  const [mountainsPredictionInput, setMountainsPredictionInput] = useState<string>("");
+  const [predictionSlots, setPredictionSlots] = useState<PredictionSlots>(() => ({
+    GENERAL: toPredictionSlots([]), POINTS: toPredictionSlots([]), MOUNTAINS: toPredictionSlots([])
+  }));
+  const [predictionTarget, setPredictionTarget] = useState<PredictionTarget>({ classification: CLASSIFICATION_GENERAL, position: 0 });
   const [predictionRiderSearchQuery, setPredictionRiderSearchQuery] = useState<string>("");
+  const [isPredictionRidersOpen, setIsPredictionRidersOpen] = useState<boolean>(false);
+  const predictionRidersDialogRef = useRef<HTMLDivElement>(null);
+  const predictionRidersTriggerRef = useRef<HTMLButtonElement>(null);
   const [entryFeedback, setEntryFeedback] = useState<EntryFeedback | null>(null);
   const [isLoadingEntry, setIsLoadingEntry] = useState<boolean>(false);
   const [isSavingEntry, setIsSavingEntry] = useState<boolean>(false);
   const [isSavingPredictions, setIsSavingPredictions] = useState<boolean>(false);
   const [hasSavedPredictions, setHasSavedPredictions] = useState<boolean>(false);
+  const [hasUnsavedPredictionChanges, setHasUnsavedPredictionChanges] = useState<boolean>(false);
 
   const apiClient = useMemo(() => {
     const tokenProvider = new TokenProvider(() => null);
@@ -214,6 +240,84 @@ export default function App() {
 
     return new TourApiClient(httpClient);
   }, []);
+
+  useEffect(() => {
+    if (!isAvailableRidersOpen) return;
+
+    const dialog = availableRidersDialogRef.current;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const focusableSelector = "button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex='-1'])";
+    dialog?.querySelector<HTMLInputElement>("input[type='search']")?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsAvailableRidersOpen(false);
+        return;
+      }
+      if (event.key !== "Tab" || dialog === null) return;
+
+      const focusableElements = Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector));
+      if (focusableElements.length === 0) return;
+      const firstElement = focusableElements[0];
+      const lastElement = focusableElements[focusableElements.length - 1];
+      if (event.shiftKey && document.activeElement === firstElement) {
+        event.preventDefault();
+        lastElement.focus();
+      } else if (!event.shiftKey && document.activeElement === lastElement) {
+        event.preventDefault();
+        firstElement.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = previousBodyOverflow;
+      previouslyFocused?.focus();
+      availableRidersTriggerRef.current?.focus();
+    };
+  }, [isAvailableRidersOpen]);
+
+  useEffect(() => {
+    if (!isPredictionRidersOpen) return;
+
+    const dialog = predictionRidersDialogRef.current;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const focusableSelector = "button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex='-1'])";
+    dialog?.querySelector<HTMLInputElement>("input[type='search']")?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsPredictionRidersOpen(false);
+        return;
+      }
+      if (event.key !== "Tab" || dialog === null) return;
+
+      const focusableElements = Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector));
+      if (focusableElements.length === 0) return;
+      const firstElement = focusableElements[0];
+      const lastElement = focusableElements[focusableElements.length - 1];
+      if (event.shiftKey && document.activeElement === firstElement) {
+        event.preventDefault();
+        lastElement.focus();
+      } else if (!event.shiftKey && document.activeElement === lastElement) {
+        event.preventDefault();
+        firstElement.focus();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = previousBodyOverflow;
+      previouslyFocused?.focus();
+      predictionRidersTriggerRef.current?.focus();
+    };
+  }, [isPredictionRidersOpen]);
 
   const nationalityOptions = useMemo(() => getNationalityOptions(riders), [riders]);
   const standingsTeamOptions = useMemo(() => getTeamOptions(standings), [standings]);
@@ -269,17 +373,53 @@ export default function App() {
   }, [riders]);
 
   const selectedEntryRiders = useMemo(() => {
-    return entrySelectedRiderIds.map((riderId) => riderById.get(riderId) ?? null);
+    return entrySelectedRiderIds.map((riderId) => riderId === null ? null : riderById.get(riderId) ?? null);
   }, [entrySelectedRiderIds, riderById]);
 
-  const selectedEntryValue = useMemo(() => {
-    return selectedEntryRiders.reduce((total, rider) => total + (rider?.value ?? 0), 0);
+  const selectedEntryRiderCount = entrySelectedRiderIds.filter((riderId) => riderId !== null).length;
+  const availableEntryRiders = useMemo(() => {
+    const query = entryRiderSearchQuery.trim().toLowerCase();
+    return sortRiders(riders, RIDER_SORT_VALUE_DESC).filter((rider) =>
+      rider.name.toLowerCase().includes(query) ||
+      rider.nationality.toLowerCase().includes(query) ||
+      String(rider.gameRiderNumber).includes(query) ||
+      String(rider.raceBibNumber).includes(query)
+    );
+  }, [entryRiderSearchQuery, riders]);
+
+  const selectedMainTeamValue = useMemo(() => {
+    return selectedEntryRiders
+      .slice(0, MAIN_TEAM_LAST_POSITION)
+      .reduce((total, rider) => total + (rider?.value ?? 0), 0);
+  }, [selectedEntryRiders]);
+
+  const selectedReserveValue = useMemo(() => {
+    return selectedEntryRiders
+      .slice(RESERVE_START_POSITION - 1, KLUNS_POSITION - 1)
+      .reduce((total, rider) => total + (rider?.value ?? 0), 0);
   }, [selectedEntryRiders]);
 
   const requiredNationalityRider = selectedEntryRiders[REQUIRED_NATIONALITY_POSITION - 1];
   const hasRequiredNationalityAtPosition =
     adminContext !== null && requiredNationalityRider !== null && requiredNationalityRider?.nationality === adminContext.requiredNationality;
-  const canSubmitEntry = playerEntry !== null && playerEntry.status === "DRAFT" && hasSavedPredictions;
+  const hasUnsavedTeamChanges = playerEntry !== null && (
+    entryTeamName.trim() !== playerEntry.teamName ||
+    entrySelectedRiderIds.some((id, index) => id !== (playerEntry.riderIds[index] ?? null)) ||
+    entryFinisherCountPrediction.trim() !== (playerEntry.finisherCountPrediction == null ? "" : String(playerEntry.finisherCountPrediction))
+  );
+  const hasUnsavedNameChanges = playerProfile !== null && playerDisplayName.trim() !== playerProfile.displayName;
+  const canSubmitEntry = playerEntry !== null && playerEntry.status === "DRAFT" && hasSavedPredictions &&
+    playerProfile !== null && !isLoadingProfile && !hasUnsavedNameChanges && !hasUnsavedTeamChanges && !hasUnsavedPredictionChanges;
+
+  useEffect(() => {
+    if (!isAvailableRidersOpen) return;
+    availableRidersDialogRef.current?.querySelector<HTMLInputElement>("input[type='search']")?.focus();
+  }, [entrySelectedRiderIds, isAvailableRidersOpen]);
+
+  useEffect(() => {
+    if (!isPredictionRidersOpen) return;
+    predictionRidersDialogRef.current?.querySelector<HTMLInputElement>("input[type='search']")?.focus();
+  }, [isPredictionRidersOpen, predictionSlots]);
   const predictionCandidateRiders = useMemo(() => {
     const normalizedQuery = predictionRiderSearchQuery.trim().toLowerCase();
     const sorted = sortRiders(riders, RIDER_SORT_VALUE_DESC);
@@ -292,6 +432,7 @@ export default function App() {
         const normalizedName = rider.name.toLowerCase();
         return (
           normalizedName.includes(normalizedQuery) ||
+          rider.nationality.toLowerCase().includes(normalizedQuery) ||
           String(rider.riderId).includes(normalizedQuery) ||
           String(rider.gameRiderNumber).includes(normalizedQuery) ||
           String(rider.raceBibNumber).includes(normalizedQuery)
@@ -299,15 +440,6 @@ export default function App() {
       })
       .slice(0, PREDICTION_CANDIDATE_LIMIT);
   }, [predictionRiderSearchQuery, riders]);
-  const topPredictionRiderIds = useMemo(() => {
-    return sortRiders(riders, RIDER_SORT_VALUE_DESC)
-      .slice(0, TOP_PREDICTION_COUNT)
-      .map((rider) => rider.riderId);
-  }, [riders]);
-  const parsedGeneralPredictionIds = useMemo(() => parsePredictionInput(generalPredictionInput), [generalPredictionInput]);
-  const parsedPointsPredictionIds = useMemo(() => parsePredictionInput(pointsPredictionInput), [pointsPredictionInput]);
-  const parsedMountainsPredictionIds = useMemo(() => parsePredictionInput(mountainsPredictionInput), [mountainsPredictionInput]);
-
   const hasActiveStandingsFilters =
     standingsPlayerQuery.trim() !== "" ||
     standingsTeamFilter !== ALL_TEAMS_FILTER ||
@@ -396,41 +528,6 @@ export default function App() {
     resetRiderFilters();
     setDetailStageFilter(ALL_STAGES_FILTER);
     setRiderPreviewStageFilter(ALL_RIDER_PREVIEW_STAGES);
-  };
-
-  const copyShareLink = async () => {
-    if (typeof window === "undefined") {
-      return;
-    }
-
-    const urlToCopy = window.location.href;
-
-    try {
-      await navigator.clipboard.writeText(urlToCopy);
-      setShareStateMessage("Share link copied.");
-    } catch {
-      try {
-        const fallbackInput = document.createElement("textarea");
-        fallbackInput.value = urlToCopy;
-        fallbackInput.setAttribute("readonly", "");
-        fallbackInput.style.position = "fixed";
-        fallbackInput.style.opacity = "0";
-        fallbackInput.style.pointerEvents = "none";
-        document.body.appendChild(fallbackInput);
-        fallbackInput.focus();
-        fallbackInput.select();
-
-        const copied = document.execCommand("copy");
-        setShareStateMessage(copied ? "Share link copied." : "Failed to copy share link.");
-        document.body.removeChild(fallbackInput);
-      } catch {
-        setShareStateMessage("Failed to copy share link.");
-      }
-    }
-
-    window.setTimeout(() => {
-      setShareStateMessage("");
-    }, 2500);
   };
 
   useEffect(() => {
@@ -566,6 +663,7 @@ export default function App() {
         setRiders(riderResponse.riders);
         await loadCurrentPlayerEntry(edition.editionId);
         await loadCurrentPredictionsStatus(edition.editionId);
+        await loadCurrentPlayerProfile();
       } else {
         setEditionLabel(formatEditionLabel(edition.year, edition.currentStage));
         setAdminEditionIdInput(String(edition.editionId));
@@ -617,6 +715,22 @@ export default function App() {
       setErrorMessage(`Failed to load ${view}: ${nextErrorMessage}`);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const loadCurrentPlayerProfile = async () => {
+    setIsLoadingProfile(true);
+    setPlayerProfile(null);
+    setPlayerDisplayName("");
+    setProfileFeedback(null);
+    try {
+      const profile = await apiClient.getCurrentPlayerProfile();
+      setPlayerProfile(profile);
+      setPlayerDisplayName(profile.displayName);
+    } catch (error) {
+      setProfileFeedback({ kind: "error", message: `Failed to load name: ${error instanceof Error ? error.message : "Unknown error"}` });
+    } finally {
+      setIsLoadingProfile(false);
     }
   };
 
@@ -748,7 +862,8 @@ export default function App() {
   const applyEntryResponse = (entry: EntryResponse | null) => {
     setPlayerEntry(entry);
     setEntryTeamName(entry?.teamName ?? "");
-    setEntrySelectedRiderIds(entry?.riderIds ?? []);
+    setEntrySelectedRiderIds(Array.from({ length: ENTRY_TEAM_SIZE }, (_, index) => entry?.riderIds[index] ?? null));
+    setEntryTargetPosition(Math.min(entry?.riderIds.length ?? 0, ENTRY_TEAM_SIZE - 1));
     setEntryFinisherCountPrediction(
       entry?.finisherCountPrediction !== null && entry?.finisherCountPrediction !== undefined
         ? String(entry.finisherCountPrediction)
@@ -757,9 +872,13 @@ export default function App() {
   };
 
   const applyPredictions = (predictionMap: Partial<Record<ClassificationType, number[]>>) => {
-    setGeneralPredictionInput(formatPredictionInput(predictionMap[CLASSIFICATION_GENERAL] ?? []));
-    setPointsPredictionInput(formatPredictionInput(predictionMap[CLASSIFICATION_POINTS] ?? []));
-    setMountainsPredictionInput(formatPredictionInput(predictionMap[CLASSIFICATION_MOUNTAINS] ?? []));
+    setPredictionSlots({
+      GENERAL: toPredictionSlots(predictionMap[CLASSIFICATION_GENERAL] ?? []),
+      POINTS: toPredictionSlots(predictionMap[CLASSIFICATION_POINTS] ?? []),
+      MOUNTAINS: toPredictionSlots(predictionMap[CLASSIFICATION_MOUNTAINS] ?? [])
+    });
+    setPredictionTarget({ classification: CLASSIFICATION_GENERAL, position: Math.min(predictionMap[CLASSIFICATION_GENERAL]?.length ?? 0, TOP_PREDICTION_COUNT - 1) });
+    setHasUnsavedPredictionChanges(false);
   };
 
   const loadCurrentPlayerEntry = async (editionId: number) => {
@@ -804,79 +923,28 @@ export default function App() {
     }
   };
 
-  const addRiderToPrediction = (classification: ClassificationType, riderId: number) => {
-    const currentInput =
-      classification === CLASSIFICATION_GENERAL
-        ? generalPredictionInput
-        : classification === CLASSIFICATION_POINTS
-          ? pointsPredictionInput
-          : mountainsPredictionInput;
-
-    const parsed = parsePredictionInput(currentInput);
-    if (parsed === null) {
-      setEntryFeedback({
-        message: "Fix invalid prediction ids before using quick add.",
-        kind: "error"
-      });
-      return;
+  const addRiderToPrediction = (riderId: number) => {
+    const { classification, position } = predictionTarget;
+    const next = [...predictionSlots[classification]];
+    if (next.includes(riderId)) return;
+    next[position] = riderId;
+    setPredictionSlots((previous) => ({ ...previous, [classification]: next }));
+    const nextEmpty = next.findIndex((id, index) => index > position && id === null);
+    const firstEmpty = next.findIndex((id) => id === null);
+    if (nextEmpty !== -1 || firstEmpty !== -1) {
+      setPredictionTarget({ classification, position: nextEmpty !== -1 ? nextEmpty : firstEmpty });
     }
-
-    if (parsed.includes(riderId)) {
-      return;
-    }
-
-    if (parsed.length >= 5) {
-      setEntryFeedback({
-        message: "Each classification prediction can contain at most 5 rider ids.",
-        kind: "error"
-      });
-      return;
-    }
-
-    const nextValue = formatPredictionInput([...parsed, riderId]);
-    if (classification === CLASSIFICATION_GENERAL) {
-      setGeneralPredictionInput(nextValue);
-    } else if (classification === CLASSIFICATION_POINTS) {
-      setPointsPredictionInput(nextValue);
-    } else {
-      setMountainsPredictionInput(nextValue);
-    }
+    setHasUnsavedPredictionChanges(true);
     setEntryFeedback(null);
+    setIsPredictionRidersOpen(false);
   };
 
-  const applyTopPredictionPreset = (classification: ClassificationType) => {
-    const presetValue = formatPredictionInput(topPredictionRiderIds);
-    if (classification === CLASSIFICATION_GENERAL) {
-      setGeneralPredictionInput(presetValue);
-    } else if (classification === CLASSIFICATION_POINTS) {
-      setPointsPredictionInput(presetValue);
-    } else {
-      setMountainsPredictionInput(presetValue);
-    }
-    setEntryFeedback(null);
-  };
-
-  const removeRiderFromPrediction = (classification: ClassificationType, riderId: number) => {
-    const currentInput =
-      classification === CLASSIFICATION_GENERAL
-        ? generalPredictionInput
-        : classification === CLASSIFICATION_POINTS
-          ? pointsPredictionInput
-          : mountainsPredictionInput;
-
-    const parsed = parsePredictionInput(currentInput);
-    if (parsed === null) {
-      return;
-    }
-
-    const nextValue = formatPredictionInput(parsed.filter((value) => value !== riderId));
-    if (classification === CLASSIFICATION_GENERAL) {
-      setGeneralPredictionInput(nextValue);
-    } else if (classification === CLASSIFICATION_POINTS) {
-      setPointsPredictionInput(nextValue);
-    } else {
-      setMountainsPredictionInput(nextValue);
-    }
+  const removeRiderFromPrediction = (classification: ClassificationType, position: number) => {
+    setPredictionSlots((previous) => ({
+      ...previous, [classification]: previous[classification].map((id, index) => index === position ? null : id)
+    }));
+    setPredictionTarget({ classification, position });
+    setHasUnsavedPredictionChanges(true);
     setEntryFeedback(null);
   };
 
@@ -886,25 +954,30 @@ export default function App() {
       return;
     }
 
-    const generalRiderIds = parsePredictionInput(generalPredictionInput);
-    const pointsRiderIds = parsePredictionInput(pointsPredictionInput);
-    const mountainsRiderIds = parsePredictionInput(mountainsPredictionInput);
+    const generalRiderIds = predictionIdsForSave(predictionSlots[CLASSIFICATION_GENERAL]);
+    const pointsRiderIds = predictionIdsForSave(predictionSlots[CLASSIFICATION_POINTS]);
+    const mountainsRiderIds = predictionIdsForSave(predictionSlots[CLASSIFICATION_MOUNTAINS]);
 
     if (generalRiderIds === null || pointsRiderIds === null || mountainsRiderIds === null) {
-      setEntryFeedback({ message: "Prediction inputs must be comma-separated positive rider ids (max 5 each).", kind: "error" });
+      setEntryFeedback({ message: "Fill earlier prediction places before saving; gaps cannot be saved.", kind: "error" });
       return;
     }
 
+    const request: SavePredictionsRequest = {
+      predictions: [
+        { classification: CLASSIFICATION_GENERAL, riderIds: generalRiderIds },
+        { classification: CLASSIFICATION_POINTS, riderIds: pointsRiderIds },
+        { classification: CLASSIFICATION_MOUNTAINS, riderIds: mountainsRiderIds }
+      ]
+    };
+
     setIsSavingPredictions(true);
     setEntryFeedback(null);
+    let saveRequestSucceeded = false;
     try {
-      const saved = await apiClient.savePredictions(activeEditionId, {
-        predictions: [
-          { classification: CLASSIFICATION_GENERAL, riderIds: generalRiderIds },
-          { classification: CLASSIFICATION_POINTS, riderIds: pointsRiderIds },
-          { classification: CLASSIFICATION_MOUNTAINS, riderIds: mountainsRiderIds }
-        ]
-      });
+      await apiClient.savePredictions(activeEditionId, request);
+      saveRequestSucceeded = true;
+      const saved = await apiClient.getCurrentPredictions(activeEditionId);
 
       const predictionMap: Partial<Record<ClassificationType, number[]>> = {};
       saved.predictions.forEach((prediction) => {
@@ -912,37 +985,64 @@ export default function App() {
       });
       applyPredictions(predictionMap);
       setHasSavedPredictions(true);
-      setEntryFeedback({ message: "Predictions saved.", kind: "info" });
+
+      if (!predictionsMatchRequest(saved, request)) {
+        setEntryFeedback({
+          message: "Predictions were accepted, but the saved values did not match. Review the reloaded lists and try again.",
+          kind: "error"
+        });
+        return;
+      }
+
+      setEntryFeedback({ message: "Predictions saved and verified.", kind: "info" });
     } catch (error) {
       const nextErrorMessage = error instanceof Error ? error.message : "Unknown error";
-      setEntryFeedback({ message: `Save predictions failed: ${nextErrorMessage}`, kind: "error" });
+      const prefix = saveRequestSucceeded
+        ? "Predictions were accepted, but saved values could not be verified"
+        : "Save predictions failed";
+      setEntryFeedback({ message: `${prefix}: ${nextErrorMessage}`, kind: "error" });
     } finally {
       setIsSavingPredictions(false);
     }
   };
 
   const addRiderToEntry = (riderId: number) => {
+    if (entrySelectedRiderIds.includes(riderId)) {
+      return;
+    }
     setEntryFeedback(null);
-    setEntrySelectedRiderIds((previous) => {
-      if (previous.includes(riderId)) {
-        return previous;
-      }
-      if (previous.length >= ENTRY_TEAM_SIZE) {
-        setEntryFeedback({ message: `A team can contain at most ${ENTRY_TEAM_SIZE} riders.`, kind: "error" });
-        return previous;
-      }
-      return [...previous, riderId];
-    });
+    const next = [...entrySelectedRiderIds];
+    next[entryTargetPosition] = riderId;
+    setEntrySelectedRiderIds(next);
+    const nextEmpty = next.findIndex((id, index) => index > entryTargetPosition && id === null);
+    const firstEmpty = next.findIndex((id) => id === null);
+    if (nextEmpty !== -1 || firstEmpty !== -1) {
+      setEntryTargetPosition(nextEmpty !== -1 ? nextEmpty : firstEmpty);
+    }
+    setIsAvailableRidersOpen(false);
   };
 
   const removeRiderFromEntry = (positionIndex: number) => {
     setEntryFeedback(null);
-    setEntrySelectedRiderIds((previous) => previous.filter((_, index) => index !== positionIndex));
+    setEntrySelectedRiderIds((previous) => previous.map((id, index) => index === positionIndex ? null : id));
+    setEntryTargetPosition(positionIndex);
   };
 
   const savePlayerEntryDraft = async () => {
     if (activeEditionId === null || adminContext === null) {
       setEntryFeedback({ message: "Load the current edition before saving a draft.", kind: "error" });
+      return;
+    }
+
+    if (isLoadingProfile || playerProfile === null) {
+      setEntryFeedback({ message: "Load your name before saving a draft.", kind: "error" });
+      return;
+    }
+
+    setProfileFeedback(null);
+    const normalizedDisplayName = playerDisplayName.trim();
+    if (normalizedDisplayName === "" || playerDisplayName.length > DISPLAY_NAME_MAX_LENGTH) {
+      setProfileFeedback({ kind: "error", message: `Name must contain 1 to ${DISPLAY_NAME_MAX_LENGTH} characters and cannot be blank.` });
       return;
     }
 
@@ -952,14 +1052,22 @@ export default function App() {
       return;
     }
 
-    if (entrySelectedRiderIds.length !== ENTRY_TEAM_SIZE) {
+    if (selectedEntryRiderCount !== ENTRY_TEAM_SIZE) {
       setEntryFeedback({ message: `Select exactly ${ENTRY_TEAM_SIZE} riders before saving.`, kind: "error" });
       return;
     }
 
-    if (selectedEntryValue > adminContext.reserveBudget) {
+    if (selectedMainTeamValue > MAIN_TEAM_BUDGET) {
       setEntryFeedback({
-        message: `Team value ${selectedEntryValue} exceeds reserve budget ${adminContext.reserveBudget}.`,
+        message: `Main team value ${selectedMainTeamValue} exceeds budget ${MAIN_TEAM_BUDGET} for positions 1-${MAIN_TEAM_LAST_POSITION}.`,
+        kind: "error"
+      });
+      return;
+    }
+
+    if (selectedReserveValue > adminContext.reserveBudget) {
+      setEntryFeedback({
+        message: `Reserve value ${selectedReserveValue} exceeds reserve budget ${adminContext.reserveBudget} for positions ${RESERVE_START_POSITION}-${KLUNS_POSITION - 1}.`,
         kind: "error"
       });
       return;
@@ -993,11 +1101,14 @@ export default function App() {
     setEntryFeedback(null);
     try {
       const savedEntry = await apiClient.saveEntryDraft(activeEditionId, {
+        displayName: normalizedDisplayName,
         teamName: normalizedTeamName,
-        riderIds: entrySelectedRiderIds,
+        riderIds: entrySelectedRiderIds.filter((id): id is number => id !== null),
         finisherCountPrediction: parsedFinisherCountPrediction
       });
       applyEntryResponse(savedEntry);
+      setPlayerProfile({ ...playerProfile, displayName: normalizedDisplayName });
+      setPlayerDisplayName(normalizedDisplayName);
       setEntryFeedback({ message: "Draft entry saved.", kind: "info" });
     } catch (error) {
       const nextErrorMessage = error instanceof Error ? error.message : "Unknown error";
@@ -1361,15 +1472,6 @@ export default function App() {
                 Clear detail
               </button>
             )}
-            <button
-              type="button"
-              className="toolbar__button toolbar__button--secondary"
-              onClick={() => {
-                void copyShareLink();
-              }}
-            >
-              Copy share link
-            </button>
             {hasAnyActiveDashboardFilters && (
               <button
                 type="button"
@@ -1379,7 +1481,6 @@ export default function App() {
                 Reset dashboard filters
               </button>
             )}
-            {shareStateMessage !== "" && <span className="toolbar__hint">{shareStateMessage}</span>}
           </div>
         </div>
 
@@ -1794,19 +1895,23 @@ export default function App() {
           <div className="panel__header">
             <div>
               <h2 className="panel__title">My Team Entry</h2>
-              <p className="panel__subtitle">Select {ENTRY_TEAM_SIZE} riders and save your draft before final submission.</p>
-            </div>
-            <div className="panel__chips">
-              <span className="score-chip">
-                {entrySelectedRiderIds.length}/{ENTRY_TEAM_SIZE} selected
-              </span>
-              <span className={`score-chip ${selectedEntryValue > adminContext.reserveBudget ? "score-chip--danger" : ""}`}>
-                Value {selectedEntryValue}/{adminContext.reserveBudget}
-              </span>
+              <p className="panel__subtitle">Select {ENTRY_TEAM_SIZE} riders. Save draft saves your name and team before final submission.</p>
             </div>
           </div>
 
           <div className="entry-form-grid">
+            <label className="rider-filter">
+              <span>Name</span>
+              <input type="text" maxLength={DISPLAY_NAME_MAX_LENGTH} value={playerDisplayName}
+                disabled={isLoadingProfile || isSavingEntry || playerProfile === null}
+                onChange={(event) => { setPlayerDisplayName(event.target.value); setProfileFeedback(null); }} />
+            </label>
+            {playerProfile === null && !isLoadingProfile && (
+              <div className="entry-form-actions">
+                <button type="button" className="small-button" onClick={() => { void loadCurrentPlayerProfile(); }}>Retry loading name</button>
+              </div>
+            )}
+            {profileFeedback !== null && <p role="status" className={`message ${profileFeedback.kind === "error" ? "message--error" : "message--info"}`}>{profileFeedback.message}</p>}
             <label className="rider-filter">
               <span>Team name</span>
               <input
@@ -1838,7 +1943,7 @@ export default function App() {
               <button
                 type="button"
                 className="small-button"
-                disabled={isSavingEntry || isLoadingEntry || isSavingPredictions}
+                disabled={isSavingEntry || isLoadingEntry || isSavingPredictions || isLoadingProfile || playerProfile === null}
                 onClick={() => {
                   void savePlayerEntryDraft();
                 }}
@@ -1870,200 +1975,106 @@ export default function App() {
                 Clear form
               </button>
             </div>
+            {entryFeedback !== null && (
+              <p className={`message ${entryFeedback.kind === "error" ? "message--error" : "message--info"}`}>{entryFeedback.message}</p>
+            )}
           </div>
 
-          <p className="entry-constraint">
-            Position {REQUIRED_NATIONALITY_POSITION} must be nationality {adminContext.requiredNationality}. Current: {requiredNationalityRider?.nationality ?? "-"}
-          </p>
-
-          <section className="list-card">
-            <h3>Predictions draft</h3>
-            <p className="panel__subtitle">Use comma-separated rider ids (max 5 per classification).</p>
-            <div className="entry-form-grid">
-              <div className="entry-form-actions">
-                <button
-                  type="button"
-                  className="small-button"
-                  disabled={isLoadingEntry || isSavingPredictions || isSavingEntry || topPredictionRiderIds.length === 0}
-                  onClick={() => {
-                    applyTopPredictionPreset(CLASSIFICATION_GENERAL);
-                  }}
-                >
-                  Top picks G
-                </button>
-                <button
-                  type="button"
-                  className="small-button"
-                  disabled={isLoadingEntry || isSavingPredictions || isSavingEntry || topPredictionRiderIds.length === 0}
-                  onClick={() => {
-                    applyTopPredictionPreset(CLASSIFICATION_POINTS);
-                  }}
-                >
-                  Top picks P
-                </button>
-                <button
-                  type="button"
-                  className="small-button"
-                  disabled={isLoadingEntry || isSavingPredictions || isSavingEntry || topPredictionRiderIds.length === 0}
-                  onClick={() => {
-                    applyTopPredictionPreset(CLASSIFICATION_MOUNTAINS);
-                  }}
-                >
-                  Top picks M
-                </button>
+          <div className="entry-grid">
+            <section className="list-card entry-section">
+              <div className="entry-section-header">
+                <div>
+                  <h3>Selected team</h3>
+                  <p className="panel__subtitle">Select a position to choose or replace its rider.</p>
+                </div>
+                <div className="entry-section-summary">
+                  <span className={`score-chip ${selectedEntryRiderCount === ENTRY_TEAM_SIZE ? "score-chip--success" : ""}`}>
+                    {selectedEntryRiderCount}/{ENTRY_TEAM_SIZE} selected
+                  </span>
+                  <span className={`score-chip ${selectedMainTeamValue > MAIN_TEAM_BUDGET ? "score-chip--danger" : "score-chip--success"}`}>
+                    Main team (1–{MAIN_TEAM_LAST_POSITION}) {selectedMainTeamValue}/{MAIN_TEAM_BUDGET}
+                  </span>
+                  <span className={`score-chip ${selectedReserveValue > adminContext.reserveBudget ? "score-chip--danger" : "score-chip--success"}`}>
+                    Reserves ({RESERVE_START_POSITION}–{KLUNS_POSITION - 1}) {selectedReserveValue}/{adminContext.reserveBudget}
+                  </span>
+                </div>
               </div>
-              <label className="rider-filter">
-                <span>General classification ids</span>
-                <input
-                  type="text"
-                  value={generalPredictionInput}
-                  onChange={(event) => {
-                    setGeneralPredictionInput(event.target.value);
-                  }}
-                  placeholder="1,2,3,4,5"
-                />
-              </label>
-              {parsedGeneralPredictionIds === null ? (
-                <p className="entry-constraint">General ids input is invalid.</p>
-              ) : parsedGeneralPredictionIds.length > 0 ? (
-                <div className="prediction-chip-list" aria-label="General prediction riders">
-                  {parsedGeneralPredictionIds.map((riderId) => (
-                    <span className="prediction-chip" key={`chip-general-${riderId}`}>
-                      {riderById.get(riderId)?.name ?? `Rider ${riderId}`} ({riderId})
-                      <button
-                        type="button"
-                        className="small-button prediction-chip__remove"
-                        aria-label={`Remove rider ${riderId} from General prediction`}
-                        onClick={() => {
-                          removeRiderFromPrediction(CLASSIFICATION_GENERAL, riderId);
-                        }}
-                      >
-                        x
+              <ol className="entry-team-list entry-team-layout">
+                {selectedEntryRiders.map((rider, index) => (
+                  <li key={`entry-position-${index + 1}`} style={{ gridArea: `position-${index + 1}` }}>
+                    <button
+                      type="button"
+                      className={`entry-position-button ${entryTargetPosition === index ? "entry-position-button--active" : ""}`}
+                      aria-label={`Select position ${index + 1}`}
+                      aria-pressed={entryTargetPosition === index}
+                      disabled={isLoadingEntry || isSavingEntry}
+                      onClick={(event) => {
+                        availableRidersTriggerRef.current = event.currentTarget;
+                        setEntryTargetPosition(index);
+                        setIsAvailableRidersOpen(true);
+                      }}
+                    >
+                      <strong>{index + 1}{index === REQUIRED_NATIONALITY_POSITION - 1 ? ` · ${adminContext.requiredNationality}` : index >= RESERVE_START_POSITION - 1 && index < KLUNS_POSITION - 1 ? " · Reserve" : index === KLUNS_POSITION - 1 ? " · Kluns" : ""}</strong>
+                      <span>{rider !== null ? `${rider.name} (${rider.nationality}) - ${rider.value}` : entrySelectedRiderIds[index] !== null ? "Unknown rider" : "Empty"}</span>
+                    </button>
+                    {entrySelectedRiderIds[index] !== null && (
+                      <button type="button" className="small-button" aria-label={`Remove rider from position ${index + 1}`}
+                        title={`Remove rider from position ${index + 1}`}
+                        disabled={isLoadingEntry || isSavingEntry} onClick={() => removeRiderFromEntry(index)}>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+                          <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" />
+                        </svg>
                       </button>
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-              <label className="rider-filter">
-                <span>Points classification ids</span>
-                <input
-                  type="text"
-                  value={pointsPredictionInput}
-                  onChange={(event) => {
-                    setPointsPredictionInput(event.target.value);
-                  }}
-                  placeholder="11,12,13,14,15"
-                />
-              </label>
-              {parsedPointsPredictionIds === null ? (
-                <p className="entry-constraint">Points ids input is invalid.</p>
-              ) : parsedPointsPredictionIds.length > 0 ? (
-                <div className="prediction-chip-list" aria-label="Points prediction riders">
-                  {parsedPointsPredictionIds.map((riderId) => (
-                    <span className="prediction-chip" key={`chip-points-${riderId}`}>
-                      {riderById.get(riderId)?.name ?? `Rider ${riderId}`} ({riderId})
-                      <button
-                        type="button"
-                        className="small-button prediction-chip__remove"
-                        aria-label={`Remove rider ${riderId} from Points prediction`}
-                        onClick={() => {
-                          removeRiderFromPrediction(CLASSIFICATION_POINTS, riderId);
-                        }}
-                      >
-                        x
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-              <label className="rider-filter">
-                <span>Mountains classification ids</span>
-                <input
-                  type="text"
-                  value={mountainsPredictionInput}
-                  onChange={(event) => {
-                    setMountainsPredictionInput(event.target.value);
-                  }}
-                  placeholder="21,22,23,24,25"
-                />
-              </label>
-              {parsedMountainsPredictionIds === null ? (
-                <p className="entry-constraint">Mountains ids input is invalid.</p>
-              ) : parsedMountainsPredictionIds.length > 0 ? (
-                <div className="prediction-chip-list" aria-label="Mountains prediction riders">
-                  {parsedMountainsPredictionIds.map((riderId) => (
-                    <span className="prediction-chip" key={`chip-mountains-${riderId}`}>
-                      {riderById.get(riderId)?.name ?? `Rider ${riderId}`} ({riderId})
-                      <button
-                        type="button"
-                        className="small-button prediction-chip__remove"
-                        aria-label={`Remove rider ${riderId} from Mountains prediction`}
-                        onClick={() => {
-                          removeRiderFromPrediction(CLASSIFICATION_MOUNTAINS, riderId);
-                        }}
-                      >
-                        x
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-              <label className="rider-filter">
-                <span>Find rider for quick add</span>
-                <input
-                  type="search"
-                  value={predictionRiderSearchQuery}
-                  onChange={(event) => {
-                    setPredictionRiderSearchQuery(event.target.value);
-                  }}
-                  placeholder="Search name, rider id, game #, or bib"
-                />
-              </label>
-              {predictionCandidateRiders.length > 0 ? (
-                <ul className="prediction-picker-list">
-                  {predictionCandidateRiders.map((rider) => (
-                    <li key={`prediction-picker-${rider.riderId}`}>
-                      <span>
-                        #{rider.riderId} {rider.name} ({rider.nationality})
-                      </span>
-                      <div className="entry-form-actions">
-                        <button
-                          type="button"
-                          className="small-button"
-                          disabled={isLoadingEntry || isSavingPredictions || isSavingEntry}
-                          onClick={() => {
-                            addRiderToPrediction(CLASSIFICATION_GENERAL, rider.riderId);
-                          }}
-                        >
-                          Add G
-                        </button>
-                        <button
-                          type="button"
-                          className="small-button"
-                          disabled={isLoadingEntry || isSavingPredictions || isSavingEntry}
-                          onClick={() => {
-                            addRiderToPrediction(CLASSIFICATION_POINTS, rider.riderId);
-                          }}
-                        >
-                          Add P
-                        </button>
-                        <button
-                          type="button"
-                          className="small-button"
-                          disabled={isLoadingEntry || isSavingPredictions || isSavingEntry}
-                          onClick={() => {
-                            addRiderToPrediction(CLASSIFICATION_MOUNTAINS, rider.riderId);
-                          }}
-                        >
-                          Add M
-                        </button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="empty-state">No riders match the prediction quick-add search.</p>
-              )}
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          </div>
+
+          <section className="list-card entry-section">
+            <h3>Predictions draft</h3>
+            <p className="panel__subtitle">Choose a classification and place, then add or replace a rider. Fill earlier places before saving.</p>
+            <div className="entry-form-grid">
+              <div className="prediction-classifications">
+                {PREDICTION_CLASSIFICATIONS.map(({ type, label }) => (
+                  <section key={type} aria-label={`${label} classification prediction`}>
+                    <div className="prediction-classification-header">
+                      <h4>{label} classification</h4>
+                    </div>
+                    <ol className="entry-team-list">
+                      {predictionSlots[type].map((riderId, index) => (
+                        <li key={`${type}-${index}`}>
+                          <button type="button"
+                            className={`entry-position-button ${predictionTarget.classification === type && predictionTarget.position === index ? "entry-position-button--active" : ""}`}
+                            aria-label={`Select ${label} place ${index + 1}`}
+                            aria-pressed={predictionTarget.classification === type && predictionTarget.position === index}
+                            disabled={isLoadingEntry || isSavingPredictions || isSavingEntry}
+                            onClick={(event) => {
+                              predictionRidersTriggerRef.current = event.currentTarget;
+                              setPredictionTarget({ classification: type, position: index });
+                              setIsPredictionRidersOpen(true);
+                            }}>
+                            <strong>Place {index + 1}</strong>
+                            <span>{riderId === null ? "Empty" : riderById.get(riderId)?.name ?? `Rider ${riderId}`}</span>
+                          </button>
+                          {riderId !== null && (
+                            <button type="button" className="small-button"
+                              aria-label={`Remove ${label} place ${index + 1}`}
+                              title={`Remove ${label} place ${index + 1}`}
+                              disabled={isLoadingEntry || isSavingPredictions || isSavingEntry}
+                              onClick={() => removeRiderFromPrediction(type, index)}>
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+                                <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" />
+                              </svg>
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  </section>
+                ))}
+              </div>
               <div className="entry-form-actions">
                 <button
                   type="button"
@@ -2080,85 +2091,131 @@ export default function App() {
           </section>
 
           {!hasSavedPredictions && <p className="entry-constraint">Submit is disabled until you save predictions.</p>}
+          {hasUnsavedPredictionChanges && <p className="entry-constraint">Save your prediction changes before submitting.</p>}
+          {hasUnsavedTeamChanges && <p className="entry-constraint">Save your team changes before submitting.</p>}
+          {hasUnsavedNameChanges && <p className="entry-constraint">Save your name changes before submitting.</p>}
 
           {entryFeedback !== null && (
             <p className={`message ${entryFeedback.kind === "error" ? "message--error" : "message--info"}`}>{entryFeedback.message}</p>
           )}
 
-          <div className="entry-grid">
-            <section className="list-card">
-              <h3>Selected team</h3>
-              {entrySelectedRiderIds.length > 0 ? (
-                <ol className="entry-team-list">
-                  {selectedEntryRiders.map((rider, index) => (
-                    <li key={`entry-position-${index + 1}`}>
-                      <div>
-                        <strong>{index + 1}.</strong>{" "}
-                        {rider !== null ? `${rider.name} (${rider.nationality}) - ${rider.value}` : "Unknown rider"}
-                      </div>
-                      <button
-                        type="button"
-                        className="small-button"
-                        onClick={() => {
-                          removeRiderFromEntry(index);
-                        }}
-                      >
-                        Remove
-                      </button>
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p className="empty-state">No riders selected yet.</p>
-              )}
-            </section>
-
-            <section className="list-card">
-              <h3>Available riders</h3>
-              {riders.length > 0 ? (
-                <div className="table-scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Name</th>
-                        <th>Nationality</th>
-                        <th>Value</th>
-                        <th>Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {sortRiders(riders, RIDER_SORT_VALUE_DESC).map((rider) => {
-                        const alreadySelected = entrySelectedRiderIds.includes(rider.riderId);
-                        const canAdd = !alreadySelected && entrySelectedRiderIds.length < ENTRY_TEAM_SIZE;
-
-                        return (
-                          <tr key={`entry-rider-${rider.riderId}`}>
-                            <td>{rider.name}</td>
-                            <td>{rider.nationality}</td>
-                            <td>{rider.value}</td>
-                            <td className="button-cell">
-                              <button
-                                type="button"
-                                className={`small-button ${alreadySelected ? "small-button--active" : ""}`}
-                                disabled={!canAdd}
-                                onClick={() => {
-                                  addRiderToEntry(rider.riderId);
-                                }}
-                              >
-                                {alreadySelected ? "Selected" : "Add"}
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+          {isPredictionRidersOpen && createPortal(
+            <div className="rider-dialog-backdrop" onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setIsPredictionRidersOpen(false);
+            }}>
+              <div
+                ref={predictionRidersDialogRef}
+                className="rider-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="prediction-rider-dialog-title"
+                aria-describedby="prediction-rider-dialog-context"
+                tabIndex={-1}
+              >
+                <div className="rider-dialog__header">
+                  <div>
+                    <h2 id="prediction-rider-dialog-title">Choose prediction rider</h2>
+                    <p id="prediction-rider-dialog-context" className="panel__subtitle" aria-live="polite">
+                      Choosing for {PREDICTION_CLASSIFICATIONS.find(({ type }) => type === predictionTarget.classification)?.label} place {predictionTarget.position + 1}
+                      {predictionSlots[predictionTarget.classification][predictionTarget.position] !== null ? " (replace current rider)" : ""}.
+                    </p>
+                  </div>
+                  <button type="button" className="small-button" aria-label="Close prediction rider selection"
+                    onClick={() => setIsPredictionRidersOpen(false)}>Close</button>
                 </div>
-              ) : (
-                <p className="empty-state">No riders available for this edition.</p>
-              )}
-            </section>
-          </div>
+                <label className="rider-filter">
+                  <span>Find rider for prediction</span>
+                  <input type="search" value={predictionRiderSearchQuery}
+                    onChange={(event) => setPredictionRiderSearchQuery(event.target.value)}
+                    placeholder="Search name, nationality, rider id, game #, or bib" />
+                </label>
+                {predictionCandidateRiders.length > 0 ? (
+                  <ul className="prediction-picker-list" aria-label="Prediction rider choices">
+                    {predictionCandidateRiders.map((rider) => {
+                      const alreadySelected = predictionSlots[predictionTarget.classification].includes(rider.riderId);
+                      return (
+                        <li key={`prediction-picker-${rider.riderId}`}>
+                          <span>#{rider.riderId} {rider.name} ({rider.nationality})</span>
+                          <button type="button" className={`small-button ${alreadySelected ? "small-button--active" : ""}`}
+                            disabled={isLoadingEntry || isSavingPredictions || isSavingEntry || alreadySelected}
+                            onClick={() => addRiderToPrediction(rider.riderId)}>
+                            {alreadySelected ? "Selected" : predictionSlots[predictionTarget.classification][predictionTarget.position] !== null ? "Replace" : "Add"}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="empty-state">No riders match the prediction search.</p>
+                )}
+              </div>
+            </div>,
+            document.body
+          )}
+
+          {isAvailableRidersOpen && createPortal(
+            <div className="rider-dialog-backdrop" onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setIsAvailableRidersOpen(false);
+            }}>
+              <div
+                ref={availableRidersDialogRef}
+                className="rider-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="available-rider-dialog-title"
+                aria-describedby="available-rider-dialog-context"
+                tabIndex={-1}
+              >
+                <div className="rider-dialog__header">
+                  <div>
+                    <h2 id="available-rider-dialog-title">Available riders</h2>
+                    <p id="available-rider-dialog-context" className="panel__subtitle" aria-live="polite">
+                      Choosing for position {entryTargetPosition + 1}{entrySelectedRiderIds[entryTargetPosition] !== null ? " (replace current rider)" : ""}.
+                    </p>
+                  </div>
+                  <button type="button" className="small-button" aria-label="Close available riders"
+                    onClick={() => setIsAvailableRidersOpen(false)}>Close</button>
+                </div>
+                <label className="rider-filter">
+                  <span>Search available riders</span>
+                  <input type="search" value={entryRiderSearchQuery}
+                    onChange={(event) => setEntryRiderSearchQuery(event.target.value)}
+                    placeholder="Name, nationality or rider number" />
+                </label>
+                {availableEntryRiders.length > 0 ? (
+                  <div className="table-scroll rider-dialog__table">
+                    <table>
+                      <thead>
+                        <tr><th>Name</th><th>Nationality</th><th>Value</th><th>Action</th></tr>
+                      </thead>
+                      <tbody>
+                        {availableEntryRiders.map((rider) => {
+                          const alreadySelected = entrySelectedRiderIds.includes(rider.riderId);
+                          return (
+                            <tr key={`entry-rider-${rider.riderId}`}>
+                              <td>{rider.name}</td>
+                              <td>{rider.nationality}</td>
+                              <td>{rider.value}</td>
+                              <td className="button-cell">
+                                <button type="button" className={`small-button ${alreadySelected ? "small-button--active" : ""}`}
+                                  disabled={alreadySelected || isLoadingEntry || isSavingEntry}
+                                  onClick={() => addRiderToEntry(rider.riderId)}>
+                                  {alreadySelected ? "Selected" : entrySelectedRiderIds[entryTargetPosition] !== null ? "Replace" : "Add"}
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="empty-state">{riders.length === 0 ? "No riders available for this edition." : "No riders match your search."}</p>
+                )}
+              </div>
+            </div>,
+            document.body
+          )}
         </section>
       )}
 

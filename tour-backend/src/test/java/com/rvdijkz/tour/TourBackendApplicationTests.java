@@ -4,9 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.groups.Tuple.tuple;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rvdijkz.tour.api.error.ApiException;
 import com.rvdijkz.tour.api.model.BibPlacement;
 import com.rvdijkz.tour.api.model.ClassificationPrediction;
@@ -34,6 +37,7 @@ import com.rvdijkz.tour.persistence.repository.StageHistoryRepository;
 import com.rvdijkz.tour.persistence.repository.StageResultRepository;
 import com.rvdijkz.tour.persistence.repository.StandingRepository;
 import com.rvdijkz.tour.persistence.value.PlacedBibData;
+import jakarta.persistence.EntityManager;
 import java.time.OffsetDateTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -71,6 +75,9 @@ class TourBackendApplicationTests {
     private PlayerPredictionVersionRepository playerPredictionVersionRepository;
 
     @Autowired
+    private EntityManager entityManager;
+
+    @Autowired
     private StandingRepository standingRepository;
 
     @Autowired
@@ -85,6 +92,9 @@ class TourBackendApplicationTests {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private ObjectMapper objectMapper;
+
     @DynamicPropertySource
     static void registerTestProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", () -> TEST_DATASOURCE_URL);
@@ -94,6 +104,95 @@ class TourBackendApplicationTests {
         registry.add("spring.liquibase.url", () -> TEST_DATASOURCE_URL);
         registry.add("spring.liquibase.user", () -> TEST_DATASOURCE_USERNAME);
         registry.add("spring.liquibase.password", () -> TEST_DATASOURCE_PASSWORD);
+    }
+
+    @Test
+    void currentPlayerProfileNameIsPersistedWithoutChangingAccountIdentity() throws Exception {
+        var original = playerApiService.getCurrentPlayerProfile();
+        mockMvc.perform(patch("/players/current/profile")
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("{\"displayName\":\"  Updated Player  \"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.displayName").value("Updated Player"))
+            .andExpect(jsonPath("$.username").value(original.getUsername()));
+        entityManager.flush();
+        entityManager.clear();
+        mockMvc.perform(get("/players/current/profile"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.displayName").value("Updated Player"))
+            .andExpect(jsonPath("$.playerId").value(original.getPlayerId().intValue()));
+    }
+
+    @Test
+    void currentPlayerProfileRejectsInvalidDisplayNames() throws Exception {
+        for (String invalidName : List.of("", "   ", "x".repeat(121))) {
+            mockMvc.perform(patch("/players/current/profile")
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(java.util.Map.of("displayName", invalidName))))
+                .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
+    void saveEntryDraftPersistsNameAndTeamTogether() throws Exception {
+        var original = playerApiService.getCurrentPlayerProfile();
+        mockMvc.perform(put("/editions/{editionId}/entries/draft", EDITION_ID)
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("{\"teamName\":\"Draft Team\",\"displayName\":\"  Updated Player  \"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.teamName").value("Draft Team"));
+        entityManager.flush();
+        entityManager.clear();
+
+        var profile = playerApiService.getCurrentPlayerProfile();
+        assertThat(profile.getDisplayName()).isEqualTo("Updated Player");
+        assertThat(profile.getPlayerId()).isEqualTo(original.getPlayerId());
+        assertThat(profile.getUsername()).isEqualTo(original.getUsername());
+        assertThat(playerApiService.getCurrentEntry(EDITION_ID).getTeamName()).isEqualTo("Draft Team");
+    }
+
+    @Test
+    void saveEntryDraftWithoutNamePreservesProfile() {
+        var original = playerApiService.getCurrentPlayerProfile();
+        playerApiService.saveEntryDraft(EDITION_ID, new SaveEntryDraftRequest("Draft Team"));
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(playerApiService.getCurrentPlayerProfile().getDisplayName()).isEqualTo(original.getDisplayName());
+    }
+
+    @Test
+    void saveEntryDraftRejectsInvalidNamesWithoutChangingProfile() throws Exception {
+        var original = playerApiService.getCurrentPlayerProfile();
+        for (String invalidName : List.of("", "   ", "x".repeat(121))) {
+            mockMvc.perform(put("/editions/{editionId}/entries/draft", EDITION_ID)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(java.util.Map.of(
+                        "teamName", "Draft Team", "displayName", invalidName
+                    ))))
+                .andExpect(status().isBadRequest());
+        }
+        assertThat(playerApiService.getCurrentPlayerProfile().getDisplayName()).isEqualTo(original.getDisplayName());
+    }
+
+    @Test
+    void invalidDraftDoesNotChangeName() throws Exception {
+        var original = playerApiService.getCurrentPlayerProfile();
+        mockMvc.perform(put("/editions/{editionId}/entries/draft", EDITION_ID)
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("{\"teamName\":\"Draft Team\",\"displayName\":\"Updated Player\",\"riderIds\":[3,3]}"))
+            .andExpect(status().isBadRequest());
+        assertThat(playerApiService.getCurrentPlayerProfile().getDisplayName()).isEqualTo(original.getDisplayName());
+    }
+
+    @Test
+    void jacksonDeserializesProvidedJsonNullableRequestValue() throws Exception {
+        SaveEntryDraftRequest request = objectMapper.readValue(
+            "{\"teamName\":\"Draft Team\",\"finisherCountPrediction\":123}",
+            SaveEntryDraftRequest.class
+        );
+
+        assertThat(request.getFinisherCountPrediction().isPresent()).isTrue();
+        assertThat(request.getFinisherCountPrediction().get()).isEqualTo(123);
     }
 
     @Test
@@ -142,6 +241,25 @@ class TourBackendApplicationTests {
                 tuple(ClassificationType.MOUNTAINS, List.of(3L, 12L, 13L, 14L, 15L))
             );
         assertThat(submittedEntry.getStatus()).isEqualTo(EntryStatus.SUBMITTED);
+    }
+
+    @Test
+    void savedPredictionsCanBeReadBackAfterClearingPersistenceContext() {
+        SavePredictionsRequest request = validPredictionsRequest();
+
+        playerApiService.savePredictions(EDITION_ID, request);
+        entityManager.flush();
+        entityManager.clear();
+
+        PredictionsResponse reloadedPredictions = playerApiService.getCurrentPredictions(EDITION_ID);
+
+        assertThat(reloadedPredictions.getPredictions())
+            .extracting(ClassificationPrediction::getClassification, ClassificationPrediction::getRiderIds)
+            .containsExactly(
+                tuple(ClassificationType.GENERAL, List.of(3L, 4L, 5L, 6L, 7L)),
+                tuple(ClassificationType.POINTS, List.of(8L, 9L, 10L, 11L, 12L)),
+                tuple(ClassificationType.MOUNTAINS, List.of(13L, 14L, 15L, 16L, 17L))
+            );
     }
 
     @Test

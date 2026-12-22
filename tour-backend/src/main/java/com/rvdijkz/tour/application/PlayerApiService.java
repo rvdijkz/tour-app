@@ -6,6 +6,8 @@ import com.rvdijkz.tour.api.model.ClassificationType;
 import com.rvdijkz.tour.api.model.EntryResponse;
 import com.rvdijkz.tour.api.model.EntryStatus;
 import com.rvdijkz.tour.api.model.PredictionsResponse;
+import com.rvdijkz.tour.api.model.PlayerProfileResponse;
+import com.rvdijkz.tour.api.model.UpdatePlayerProfileRequest;
 import com.rvdijkz.tour.api.model.SaveEntryDraftRequest;
 import com.rvdijkz.tour.api.model.SavePredictionsRequest;
 import com.rvdijkz.tour.persistence.entity.EditionEntity;
@@ -30,6 +32,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class PlayerApiService {
+
+    private static final int DISPLAY_NAME_MAX_LENGTH = 120;
 
     private final EditionRepository editionRepository;
     private final RiderRepository riderRepository;
@@ -59,6 +63,33 @@ public class PlayerApiService {
         return toEntryResponse(entry);
     }
 
+    @Transactional(readOnly = true)
+    public PlayerProfileResponse getCurrentPlayerProfile() {
+        return toPlayerProfileResponse(currentPlayerProvider.getCurrentPlayer());
+    }
+
+    @Transactional
+    public PlayerProfileResponse updateCurrentPlayerProfile(UpdatePlayerProfileRequest request) {
+        String displayName = normalizeDisplayName(request.getDisplayName());
+        PlayerAccountEntity player = currentPlayerProvider.getCurrentPlayer();
+        player.setDisplayName(displayName);
+        return toPlayerProfileResponse(player);
+    }
+
+    private String normalizeDisplayName(String displayName) {
+        if (displayName == null || displayName.isBlank() || displayName.length() > DISPLAY_NAME_MAX_LENGTH) {
+            throw ApiException.badRequest(
+                "INVALID_DISPLAY_NAME",
+                "Name must contain 1 to " + DISPLAY_NAME_MAX_LENGTH + " characters and cannot be blank."
+            );
+        }
+        return displayName.trim();
+    }
+
+    private PlayerProfileResponse toPlayerProfileResponse(PlayerAccountEntity player) {
+        return new PlayerProfileResponse(player.getId(), player.getUsername(), player.getDisplayName());
+    }
+
     @Transactional
     public EntryResponse saveEntryDraft(long editionId, SaveEntryDraftRequest request) {
         EditionEntity edition = getEdition(editionId);
@@ -68,6 +99,10 @@ public class PlayerApiService {
         List<Long> riderIds = request.getRiderIds() == null ? List.of() : List.copyOf(request.getRiderIds());
         Integer finisherCountPrediction = unwrap(request.getFinisherCountPrediction());
         validateDraftEntryRequest(edition, request.getTeamName(), riderIds, finisherCountPrediction);
+
+        if (request.getDisplayName() != null) {
+            currentPlayer.setDisplayName(normalizeDisplayName(request.getDisplayName()));
+        }
 
         PlayerEntryVersionEntity draftEntry = playerEntryVersionRepository
             .findByIdEditionIdAndIdPlayerIdAndIdStatus(editionId, currentPlayer.getId(), EntryStatus.DRAFT)

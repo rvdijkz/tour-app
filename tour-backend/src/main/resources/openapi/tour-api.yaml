@@ -12,6 +12,50 @@ tags:
   - name: Player
   - name: Admin
 paths:
+  /players/current/profile:
+    get:
+      tags: [Player]
+      operationId: getCurrentPlayerProfile
+      summary: Get the current player's account profile
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Current account profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerProfileResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Player]
+      operationId: updateCurrentPlayerProfile
+      summary: Update only the current player's display name
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePlayerProfileRequest'
+      responses:
+        '200':
+          description: Updated account profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerProfileResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /health:
     get:
       tags:
@@ -125,6 +169,7 @@ paths:
         - Player
       operationId: saveEntryDraft
       summary: Save or update current player's draft entry
+      description: When displayName is provided, the account name and draft entry are saved together atomically.
       security:
         - bearerAuth: []
       parameters:
@@ -1171,6 +1216,14 @@ components:
       required:
         - teamName
       properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: '^[\s\S]*\S[\s\S]*$'
+          description: >-
+            Optional account display name, saved in the same transaction as the draft. Leading and
+            trailing whitespace is trimmed. If omitted, the account display name is unchanged.
         teamName:
           type: string
           minLength: 1
@@ -1183,7 +1236,11 @@ components:
             type: integer
             format: int64
             minimum: 1
-          description: Ordered rider selections for positions 1-14.
+          description: >-
+            Ordered rider selections for consecutive positions starting at 1; each array index determines
+            its position and gaps cannot be represented. The combined rider value for positions 1-11
+            must not exceed 100. The combined value for reserve positions 12-13 must not exceed the
+            edition's configured reserve budget. Position 14 is excluded from both budgets.
         finisherCountPrediction:
           type: integer
           minimum: 0
@@ -1226,6 +1283,32 @@ components:
           type: string
           format: date-time
           nullable: true
+
+    PlayerProfileResponse:
+      type: object
+      required: [playerId, username, displayName]
+      properties:
+        playerId:
+          type: integer
+          format: int64
+          minimum: 1
+        username:
+          type: string
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+
+    UpdatePlayerProfileRequest:
+      type: object
+      required: [displayName]
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: '^[\s\S]*\S[\s\S]*$'
+          description: Account display name; leading and trailing whitespace is trimmed when saved.
 
     SavePredictionsRequest:
       type: object
@@ -1271,6 +1354,10 @@ components:
           type: array
           minItems: 0
           maxItems: 5
+          description: >-
+            Riders predicted for consecutive finishing places starting at first place. Gaps cannot be
+            represented. A rider may appear only once in this classification, but may also appear in
+            other classifications.
           items:
             type: integer
             format: int64

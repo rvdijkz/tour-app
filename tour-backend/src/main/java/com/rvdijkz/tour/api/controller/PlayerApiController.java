@@ -2,6 +2,8 @@ package com.rvdijkz.tour.api.controller;
 
 import com.rvdijkz.tour.api.model.EntryResponse;
 import com.rvdijkz.tour.api.model.PredictionsResponse;
+import com.rvdijkz.tour.api.model.PlayerProfileResponse;
+import com.rvdijkz.tour.api.model.UpdatePlayerProfileRequest;
 import com.rvdijkz.tour.api.model.SaveEntryDraftRequest;
 import com.rvdijkz.tour.api.model.SavePredictionsRequest;
 import com.rvdijkz.tour.application.PlayerApiService;
@@ -15,6 +17,16 @@ public class PlayerApiController implements PlayerApi {
 
     public PlayerApiController(PlayerApiService playerApiService) {
         this.playerApiService = playerApiService;
+    }
+
+    @Override
+    public ResponseEntity<PlayerProfileResponse> getCurrentPlayerProfile() {
+        return ResponseEntity.ok(playerApiService.getCurrentPlayerProfile());
+    }
+
+    @Override
+    public ResponseEntity<PlayerProfileResponse> updateCurrentPlayerProfile(UpdatePlayerProfileRequest request) {
+        return ResponseEntity.ok(playerApiService.updateCurrentPlayerProfile(request));
     }
 
     @Override

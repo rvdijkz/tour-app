@@ -6,6 +6,8 @@ import type {
   EntryResponse,
   EditionSummary,
   HealthResponse,
+  PlayerProfileResponse,
+  UpdatePlayerProfileRequest,
   PlayerStandingDetail,
   PredictionsResponse,
   RequiredNationalityConfigurationResponse,
@@ -53,6 +55,17 @@ export class TourApiClient {
 
   getCurrentEntry(editionId: number): Promise<EntryResponse> {
     return this.httpClient.request<EntryResponse>(`/editions/${editionId}/entries/current`);
+  }
+
+  getCurrentPlayerProfile(): Promise<PlayerProfileResponse> {
+    return this.httpClient.request<PlayerProfileResponse>("/players/current/profile");
+  }
+
+  updateCurrentPlayerProfile(request: UpdatePlayerProfileRequest): Promise<PlayerProfileResponse> {
+    return this.httpClient.request<PlayerProfileResponse>("/players/current/profile", {
+      method: "PATCH",
+      body: request
+    });
   }
 
   saveEntryDraft(editionId: number, request: SaveEntryDraftRequest): Promise<EntryResponse> {

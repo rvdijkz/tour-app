@@ -6,6 +6,16 @@ export interface HealthResponse {
   timestamp: string;
 }
 
+export interface PlayerProfileResponse {
+  playerId: number;
+  username: string;
+  displayName: string;
+}
+
+export interface UpdatePlayerProfileRequest {
+  displayName: string;
+}
+
 /**
  * Public edition summary payload returned by the backend API.
  */
@@ -163,6 +173,7 @@ export interface DoublePointsStagesConfigurationResponse {
 export type EntryStatus = "DRAFT" | "SUBMITTED";
 
 export interface SaveEntryDraftRequest {
+  displayName?: string;
   teamName: string;
   riderIds: number[];
   finisherCountPrediction: number | null;

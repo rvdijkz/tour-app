@@ -46,5 +46,24 @@ describe("FetchHttpClient", () => {
     expect(headers.get("Authorization")).toBeNull();
     vi.unstubAllGlobals();
   });
+
+  it("includes API error code and message when a request fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: false,
+      status: 500,
+      statusText: "Internal Server Error",
+      json: async () => ({ code: "INTERNAL_SERVER_ERROR", message: "Unexpected server error." })
+    }));
+
+    const client = new FetchHttpClient({
+      baseUrl: "http://localhost:8080",
+      tokenProvider: new TokenProvider(() => null)
+    });
+
+    await expect(client.request("/entries/draft", { method: "PUT" })).rejects.toThrow(
+      "API request failed: 500 Internal Server Error — INTERNAL_SERVER_ERROR: Unexpected server error."
+    );
+    vi.unstubAllGlobals();
+  });
 });
 

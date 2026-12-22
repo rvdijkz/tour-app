@@ -3,6 +3,18 @@ import { TourApiClient } from "./tourApiClient";
 import type { HttpClient } from "./httpClient";
 
 describe("TourApiClient", () => {
+  it("loads and updates the current account profile", async () => {
+    const profile = { playerId: 1, username: "player1", displayName: "Player One" };
+    const request = vi.fn().mockResolvedValue(profile);
+    const client = new TourApiClient({ request } as unknown as HttpClient);
+    expect(await client.getCurrentPlayerProfile()).toEqual(profile);
+    expect(request).toHaveBeenLastCalledWith("/players/current/profile");
+    expect(await client.updateCurrentPlayerProfile({ displayName: "Player One" })).toEqual(profile);
+    expect(request).toHaveBeenLastCalledWith("/players/current/profile", {
+      method: "PATCH", body: { displayName: "Player One" }
+    });
+  });
+
   it("calls current-edition endpoint", async () => {
     const request = vi.fn().mockResolvedValue({
       editionId: 1,
