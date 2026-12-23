@@ -75,7 +75,7 @@ Scope decision: overlap between the top 20 and last five in a stage with very fe
 
 ### Standings and final ranking
 
-- SC-12: After each stage, all accepted participating teams under GR-24 in [game rules](game-rules.md) are scored using the entered results and the standings are calculated. Players with equal points share a rank in intermediate standings; the finisher prediction is not used to break intermediate ties.
+- SC-12: After each stage, all accepted participating teams under GR-24 in [game rules](game-rules.md) are scored using the latest valid saved stage input and the standings are calculated. Automatic calculation, correction, retry, and publication of the complete outcome follow AD-08–AD-10 and AD-28 in [administration](administration.md). Players with equal points share a rank in intermediate standings; the finisher prediction is not used to break intermediate ties.
 - SC-13: At the final ranking, equal game scores are resolved using the predicted number of race finishers: the player whose prediction has the smallest absolute difference from the actual number ranks highest among the tied players. Players with equal game scores and equal prediction distances share a rank; there is no further tie-breaker.
 
 The actual finisher count used by SC-13 is entered by the administrator under AD-27 in [administration](administration.md).
