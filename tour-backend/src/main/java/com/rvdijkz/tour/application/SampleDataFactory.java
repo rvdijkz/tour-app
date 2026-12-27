@@ -3,7 +3,6 @@ package com.rvdijkz.tour.application;
 import com.rvdijkz.tour.api.model.CalculationStatus;
 import com.rvdijkz.tour.api.model.ClassificationPrediction;
 import com.rvdijkz.tour.api.model.ClassificationType;
-import com.rvdijkz.tour.api.model.ClearedDataSummary;
 import com.rvdijkz.tour.api.model.CreateEditionResponse;
 import com.rvdijkz.tour.api.model.DeadlineConfigurationResponse;
 import com.rvdijkz.tour.api.model.DoublePointsStagesConfigurationResponse;
@@ -47,11 +46,13 @@ public final class SampleDataFactory {
         return new EditionSummary(
             editionId,
             DEFAULT_YEAR,
+            true,
             OffsetDateTime.now().plusDays(30),
             DEFAULT_RESERVE_BUDGET,
             DEFAULT_NATIONALITY,
-            DEFAULT_CURRENT_STAGE
-        ).doublePointsStages(List.of(5, 12));
+            DEFAULT_CURRENT_STAGE,
+            List.of(5, 12)
+        );
     }
 
     public static RiderListResponse riderListResponse(long editionId) {
@@ -104,8 +105,7 @@ public final class SampleDataFactory {
     }
 
     public static CreateEditionResponse createEditionResponse(int year) {
-        ClearedDataSummary cleared = new ClearedDataSummary(true, true, true, true);
-        return new CreateEditionResponse(DEFAULT_EDITION_ID, year, OffsetDateTime.now(), cleared);
+        return new CreateEditionResponse(DEFAULT_EDITION_ID, year, OffsetDateTime.now());
     }
 
     public static PlayerAdminResponse playerAdminResponse(long playerId, String username) {

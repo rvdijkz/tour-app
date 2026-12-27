@@ -70,6 +70,21 @@ paths:
               schema:
                 $ref: '#/components/schemas/HealthResponse'
 
+  /editions:
+    get:
+      tags:
+        - Public
+      operationId: listEditions
+      summary: List editions available for browsing
+      description: Returns active and historical editions; an empty list is returned when none exist. Browsing does not change the active edition.
+      responses:
+        '200':
+          description: Available editions and their configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EditionListResponse'
+
   /editions/current:
     get:
       tags:
@@ -79,6 +94,24 @@ paths:
       responses:
         '200':
           description: Active edition details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EditionSummary'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /editions/{editionId}:
+    get:
+      tags:
+        - Public
+      operationId: getEdition
+      summary: Get the configuration and status of an edition
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+      responses:
+        '200':
+          description: Active or historical edition details
           content:
             application/json:
               schema:
@@ -141,6 +174,72 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /editions/{editionId}/entries/{playerId}/submitted:
+    get:
+      tags:
+        - Public
+      operationId: getSubmittedEntry
+      summary: Get a player's accepted entry and predictions
+      description: >-
+        Returns only the latest accepted submission, including the team, finisher-count
+        prediction and classification predictions. The entry becomes public only after
+        the edition's entry deadline has first been reached and remains public during
+        reopening. Unsubmitted drafts are never returned by this operation. Before
+        visibility is permitted, the response must not expose the entry or predictions.
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+        - $ref: '#/components/parameters/PlayerId'
+      responses:
+        '200':
+          description: Publicly visible accepted submission
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmittedEntryResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /editions/{editionId}/stages/{stageNumber}/results:
+    get:
+      tags:
+        - Public
+      operationId: getPublishedStageResult
+      summary: Get a published stage result
+      description: Returns only the last successfully published input, never a pending or failed correction.
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+        - $ref: '#/components/parameters/StageNumber'
+      responses:
+        '200':
+          description: Published stage result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishedStageResult'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /editions/{editionId}/final-results:
+    get:
+      tags:
+        - Public
+      operationId: getPublishedFinalResults
+      summary: Get published final classification results
+      description: Returns only the last successfully published final results and actual finisher count.
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+      responses:
+        '200':
+          description: Published final results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishedFinalResults'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /editions/{editionId}/entries/current:
     get:
       tags:
@@ -169,7 +268,10 @@ paths:
         - Player
       operationId: saveEntryDraft
       summary: Save or update current player's draft entry
-      description: When displayName is provided, the account name and draft entry are saved together atomically.
+      description: >-
+        Only the active edition can be changed and its entry deadline must be set
+        and not yet reached. When displayName is provided, the account name and
+        draft entry are saved together atomically.
       security:
         - bearerAuth: []
       parameters:
@@ -193,6 +295,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/HistoricalEditionConflict'
 
   /editions/{editionId}/entries/submit:
     post:
@@ -200,6 +304,7 @@ paths:
         - Player
       operationId: submitEntry
       summary: Submit current player's entry as final
+      description: Only the active edition can be changed; its entry deadline must be set and not yet reached.
       security:
         - bearerAuth: []
       parameters:
@@ -217,6 +322,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/HistoricalEditionConflict'
 
   /editions/{editionId}/predictions/current:
     get:
@@ -246,6 +353,7 @@ paths:
         - Player
       operationId: savePredictions
       summary: Save or update classification predictions
+      description: Only the active edition can be changed; its entry deadline must be set and not yet reached.
       security:
         - bearerAuth: []
       parameters:
@@ -269,18 +377,27 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/HistoricalEditionConflict'
 
   /admin/editions:
     post:
       tags:
         - Admin
       operationId: createEdition
-      summary: Create a new annual edition and clear edition-scoped game data
+      summary: Create and activate a new annual edition
       description: >-
-        Replaces the active edition, clearing its game data and rider list while
-        retaining player accounts and the configured reserve budget, required
-        nationality, and double-points stages. The entry deadline must be set
-        again for the new edition. The active edition identifier may be reused.
+        The year must be unique and later than every existing edition year; gaps
+        are allowed. If an active edition exists, its latest saved stage 21 input
+        must have been successfully calculated and published. The new edition
+        receives a new, stable ID and becomes active; all existing editions and
+        their data remain available read-only. Player accounts remain shared.
+        The new edition starts without riders, entries, predictions, results or
+        standings and has no entry deadline. Reserve budget, required nationality
+        and double-points stages are copied from the latest edition without copying
+        its configuration locks. If no edition exists, the defaults are 20, FRA,
+        and no double-points stages. On rejection no edition or active selection
+        changes. Final-classification publication is not a creation prerequisite.
       security:
         - bearerAuth: []
       requestBody:
@@ -302,6 +419,8 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/EditionCreationConflict'
 
   /admin/players:
     post:
@@ -371,6 +490,18 @@ paths:
         - Admin
       operationId: importRiders
       summary: Import riders for an edition from an Excel file
+      description: >-
+        Upload an .xlsx workbook whose first sheet starts with the columns
+        gameRiderNumber, name, value, and nationality in that order. Each later
+        non-empty row describes one rider. Game rider numbers are positive and
+        unique, names contain 1 to 120 characters, values are whole numbers from
+        2 through 86, and nationalities are three alphanumeric characters.
+        Race bib numbers are initially copied from game rider numbers. The complete
+        workbook is validated before any data is changed; invalid files return a
+        REJECTED result with errors. Existing rider identities are retained for
+        matching game rider numbers, and removing riders referenced by saved
+        predictions is rejected. Import is blocked after a team or stage result
+        has been saved, and historical editions are read-only.
       security:
         - bearerAuth: []
       parameters:
@@ -741,6 +872,10 @@ components:
       name: editionId
       in: path
       required: true
+      description: >-
+        Stable edition identifier. Edition-scoped write operations apply only to
+        the active edition; historical editions are read-only and writes return
+        409 HISTORICAL_EDITION_READ_ONLY without changing data.
       schema:
         type: integer
         format: int64
@@ -800,7 +935,7 @@ components:
             notFound:
               $ref: '#/components/examples/NotFoundError'
     Conflict:
-      description: Request conflicts with current game state or lock conditions
+      description: Request conflicts with current game state or lock conditions, including a write to a historical edition
       content:
         application/json:
           schema:
@@ -808,8 +943,10 @@ components:
           examples:
             conflict:
               $ref: '#/components/examples/ConflictError'
+            historical:
+              $ref: '#/components/examples/HistoricalEditionError'
     RiderImportLockedConflict:
-      description: Rider import is blocked because at least one player has already saved a team
+      description: Rider import is blocked because a team has already been saved or the edition is historical
       content:
         application/json:
           schema:
@@ -817,8 +954,10 @@ components:
           examples:
             locked:
               $ref: '#/components/examples/RiderImportLockedError'
+            historical:
+              $ref: '#/components/examples/HistoricalEditionError'
     EntryReopenLockedConflict:
-      description: Entry deadline cannot be reopened because stage results already exist
+      description: Entry deadline cannot be reopened because stage results already exist, or the edition is historical
       content:
         application/json:
           schema:
@@ -826,8 +965,10 @@ components:
           examples:
             locked:
               $ref: '#/components/examples/EntryReopenLockedError'
+            historical:
+              $ref: '#/components/examples/HistoricalEditionError'
     ReserveBudgetLockedConflict:
-      description: Reserve budget is locked after the first team save and cannot be changed
+      description: Reserve budget is locked after the first team save or the edition is historical
       content:
         application/json:
           schema:
@@ -835,8 +976,10 @@ components:
           examples:
             locked:
               $ref: '#/components/examples/ReserveBudgetLockedError'
+            historical:
+              $ref: '#/components/examples/HistoricalEditionError'
     RequiredNationalityLockedConflict:
-      description: Required nationality is locked after the first team save and cannot be changed
+      description: Required nationality is locked after the first team save or the edition is historical
       content:
         application/json:
           schema:
@@ -844,6 +987,8 @@ components:
           examples:
             locked:
               $ref: '#/components/examples/RequiredNationalityLockedError'
+            historical:
+              $ref: '#/components/examples/HistoricalEditionError'
     DoublePointsLockedForbidden:
       description: Double-points stage configuration is locked after the entry deadline
       content:
@@ -854,7 +999,7 @@ components:
             locked:
               $ref: '#/components/examples/DoublePointsLockedError'
     StageSequenceConflict:
-      description: Stage result cannot be saved because previous stage processing is incomplete
+      description: Previous stage processing is incomplete or the edition is historical
       content:
         application/json:
           schema:
@@ -862,6 +1007,8 @@ components:
           examples:
             outOfSequence:
               $ref: '#/components/examples/StageSequenceConflictError'
+            historical:
+              $ref: '#/components/examples/HistoricalEditionError'
     StageCorrectionForbidden:
       description: Only the latest saved stage can be corrected
       content:
@@ -872,7 +1019,7 @@ components:
             notLatest:
               $ref: '#/components/examples/StageCorrectionForbiddenError'
     StageCalculationConflict:
-      description: Stage calculation cannot run because required stage input is missing or invalid
+      description: Required stage input is missing or invalid, or the edition is historical
       content:
         application/json:
           schema:
@@ -880,8 +1027,57 @@ components:
           examples:
             incompleteInput:
               $ref: '#/components/examples/StageCalculationConflictError'
+            historical:
+              $ref: '#/components/examples/HistoricalEditionError'
+
+    HistoricalEditionConflict:
+      description: Historical edition data is read-only
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            historical:
+              $ref: '#/components/examples/HistoricalEditionError'
+    EditionCreationConflict:
+      description: The year already exists, is not later than every existing year, or the active edition has not completed stage 21
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            duplicateYear:
+              $ref: '#/components/examples/DuplicateEditionYearError'
+            nonLaterYear:
+              $ref: '#/components/examples/NonLaterEditionYearError'
+            unfinishedEdition:
+              $ref: '#/components/examples/EditionNotFinishedError'
 
   examples:
+    HistoricalEditionError:
+      summary: Historical editions cannot be changed
+      value:
+        code: HISTORICAL_EDITION_READ_ONLY
+        message: Historical edition data is read-only.
+        timestamp: '2026-10-01T21:15:00Z'
+    DuplicateEditionYearError:
+      summary: Edition year already exists
+      value:
+        code: DUPLICATE_EDITION_YEAR
+        message: An edition for this year already exists.
+        timestamp: '2026-10-01T21:15:00Z'
+    NonLaterEditionYearError:
+      summary: Edition year must be later than all existing years
+      value:
+        code: NON_LATER_EDITION_YEAR
+        message: The edition year must be later than every existing edition year.
+        timestamp: '2026-10-01T21:15:00Z'
+    EditionNotFinishedError:
+      summary: Latest stage 21 input has not been successfully published
+      value:
+        code: EDITION_NOT_FINISHED
+        message: The active edition's latest stage 21 input must be successfully calculated and published first.
+        timestamp: '2026-10-01T21:15:00Z'
     BadRequestError:
       summary: Generic validation failure
       value:
@@ -992,15 +1188,27 @@ components:
           type: string
           format: date-time
 
+    EditionListResponse:
+      type: object
+      required:
+        - editions
+      properties:
+        editions:
+          type: array
+          items:
+            $ref: '#/components/schemas/EditionSummary'
+
     EditionSummary:
       type: object
       required:
         - editionId
         - year
+        - isActive
         - entryDeadline
         - reserveBudget
         - requiredNationality
         - currentStage
+        - doublePointsStages
       properties:
         editionId:
           type: integer
@@ -1009,9 +1217,14 @@ components:
         year:
           type: integer
           minimum: 2020
+        isActive:
+          type: boolean
+          description: True for the active edition; false for a historical, read-only edition.
         entryDeadline:
           type: string
           format: date-time
+          nullable: true
+          description: Null until the administrator sets the deadline for this edition.
         reserveBudget:
           type: integer
           minimum: 0
@@ -1028,6 +1241,7 @@ components:
           items:
             type: integer
             minimum: 1
+            maximum: 21
 
     RiderListResponse:
       type: object
@@ -1277,6 +1491,18 @@ components:
           minimum: 0
           nullable: true
 
+    SubmittedEntryResponse:
+      type: object
+      description: The latest accepted submitted versions, never an unsubmitted draft.
+      required:
+        - entry
+        - predictions
+      properties:
+        entry:
+          $ref: '#/components/schemas/EntryResponse'
+        predictions:
+          $ref: '#/components/schemas/PredictionsResponse'
+
     EntryResponse:
       type: object
       required:
@@ -1415,6 +1641,7 @@ components:
         year:
           type: integer
           minimum: 2020
+          description: Must be unique and later than every existing edition year.
 
     CreateEditionResponse:
       type: object
@@ -1422,7 +1649,6 @@ components:
         - editionId
         - year
         - createdAt
-        - cleared
       properties:
         editionId:
           type: integer
@@ -1434,25 +1660,6 @@ components:
         createdAt:
           type: string
           format: date-time
-        cleared:
-          $ref: '#/components/schemas/ClearedDataSummary'
-
-    ClearedDataSummary:
-      type: object
-      required:
-        - teams
-        - predictions
-        - stageResults
-        - standings
-      properties:
-        teams:
-          type: boolean
-        predictions:
-          type: boolean
-        stageResults:
-          type: boolean
-        standings:
-          type: boolean
 
     CreatePlayerRequest:
       type: object
@@ -1700,6 +1907,37 @@ components:
         white:
           type: integer
           minimum: 1
+
+    PublishedStageResult:
+      description: Last successfully published stage input; pending corrections are excluded.
+      allOf:
+        - $ref: '#/components/schemas/SaveStageResultRequest'
+        - type: object
+          required:
+            - editionId
+            - stageNumber
+          properties:
+            editionId:
+              type: integer
+              format: int64
+              minimum: 1
+            stageNumber:
+              type: integer
+              minimum: 1
+              maximum: 21
+
+    PublishedFinalResults:
+      description: Last successfully published final classifications and actual finisher count.
+      allOf:
+        - $ref: '#/components/schemas/SaveFinalResultsRequest'
+        - type: object
+          required:
+            - editionId
+          properties:
+            editionId:
+              type: integer
+              format: int64
+              minimum: 1
 
     StageResultResponse:
       type: object

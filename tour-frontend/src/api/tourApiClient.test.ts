@@ -33,6 +33,20 @@ describe("TourApiClient", () => {
     expect(request).toHaveBeenCalledWith("/editions/current");
   });
 
+  it("calls edition browsing and published-data endpoints", async () => {
+    const request = vi.fn().mockResolvedValue({});
+    const client = new TourApiClient({ request } as unknown as HttpClient);
+    await client.listEditions();
+    await client.getEdition(7);
+    await client.getSubmittedEntry(7, 4);
+    await client.getPublishedStageResult(7, 21);
+    await client.getPublishedFinalResults(7);
+    expect(request.mock.calls.map(([path]) => path)).toEqual([
+      "/editions", "/editions/7", "/editions/7/entries/4/submitted",
+      "/editions/7/stages/21/results", "/editions/7/final-results"
+    ]);
+  });
+
   it("calls standings endpoint for the given edition", async () => {
     const request = vi.fn().mockResolvedValue({
       editionId: 1,
@@ -157,13 +171,7 @@ describe("TourApiClient", () => {
     const request = vi.fn().mockResolvedValue({
       editionId: 2,
       year: 2027,
-      createdAt: "2026-10-24T12:00:00Z",
-      cleared: {
-        teams: true,
-        predictions: true,
-        stageResults: true,
-        standings: true
-      }
+      createdAt: "2026-10-24T12:00:00Z"
     });
 
     const client = new TourApiClient({ request } as unknown as HttpClient);
@@ -174,6 +182,17 @@ describe("TourApiClient", () => {
       method: "POST",
       body: { year: 2027 }
     });
+  });
+
+  it("uploads a rider workbook to the selected edition", async () => {
+    const request = vi.fn().mockResolvedValue({ status: "ACCEPTED", rowsProcessed: 1 });
+    const client = new TourApiClient({ request } as unknown as HttpClient);
+    const file = new File(["workbook"], "riders.xlsx");
+    await client.importRiders(7, file);
+    const [path, options] = request.mock.calls[0] as [string, { method: string; body: FormData }];
+    expect(path).toBe("/admin/editions/7/riders/import");
+    expect(options.method).toBe("POST");
+    expect(options.body.get("file")).toBe(file);
   });
 
   it("calls update deadline admin endpoint", async () => {

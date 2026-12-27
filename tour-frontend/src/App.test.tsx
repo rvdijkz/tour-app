@@ -14,6 +14,16 @@ function renderEntryView(): void {
   render(<App />);
 }
 
+async function loadAdminContext(editionId: number): Promise<void> {
+  vi.spyOn(TourApiClient.prototype, "getCurrentEdition").mockResolvedValue({
+    editionId, year: 2027, isActive: true, entryDeadline: "2027-07-01T12:00:00Z",
+    reserveBudget: 20, requiredNationality: "FRA", currentStage: 1, doublePointsStages: [5, 12]
+  });
+  renderAdminView();
+  fireEvent.click(screen.getByRole("button", { name: "Load Admin Context" }));
+  await screen.findByText("2027 (active)");
+}
+
 function getInputByLabel(labelText: string): HTMLInputElement {
   return screen.getByLabelText(labelText, { selector: "input" }) as HTMLInputElement;
 }
@@ -47,6 +57,7 @@ function mockPlayerEntryContext(riders: RiderSummary[], reserveBudget: number): 
   vi.spyOn(TourApiClient.prototype, "getCurrentEdition").mockResolvedValue({
     editionId: 1,
     year: 2027,
+    isActive: true,
     entryDeadline: "2027-07-01T12:00:00Z",
     reserveBudget,
     requiredNationality: "FRA",
@@ -65,6 +76,7 @@ function mockPlayerEntryContext(riders: RiderSummary[], reserveBudget: number): 
 describe("App admin MVP flows", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(TourApiClient.prototype, "listEditions").mockResolvedValue({ editions: [] });
     vi.spyOn(TourApiClient.prototype, "listRiders").mockResolvedValue({ editionId: 1, riders: [] });
     window.localStorage.clear();
     window.history.replaceState(null, "", "/");
@@ -92,17 +104,15 @@ describe("App admin MVP flows", () => {
     expect(createEditionButton.getAttribute("aria-describedby")).toContain("admin-feedback-createEdition");
   });
 
-  it("creates an edition and stores the returned edition id in target field", async () => {
+  it("creates an edition and loads its active configuration", async () => {
     vi.spyOn(TourApiClient.prototype, "createEdition").mockResolvedValue({
       editionId: 11,
       year: 2028,
-      createdAt: "2026-11-22T09:00:00Z",
-      cleared: {
-        teams: true,
-        predictions: true,
-        stageResults: true,
-        standings: true
-      }
+      createdAt: "2026-11-22T09:00:00Z"
+    });
+    vi.spyOn(TourApiClient.prototype, "getCurrentEdition").mockResolvedValue({
+      editionId: 11, year: 2028, isActive: true, entryDeadline: null,
+      reserveBudget: 20, requiredNationality: "FRA", currentStage: 1, doublePointsStages: []
     });
 
     renderAdminView();
@@ -110,10 +120,10 @@ describe("App admin MVP flows", () => {
     setInputValue("Edition year", "2028");
     fireEvent.click(screen.getByRole("button", { name: "Create edition" }));
 
-    expect(await screen.findByText("Edition 11 created for year 2028.")).toBeDefined();
-    await waitFor(() => {
-      expect(getInputByLabel("Edition id").value).toBe("11");
-    });
+    expect(await screen.findByText("Edition 2028 created and active.")).toBeDefined();
+    expect(screen.getByText("2028 (active)")).toBeDefined();
+    expect(screen.getByText("Not set")).toBeDefined();
+    expect(screen.queryByLabelText("Edition id")).toBeNull();
   });
 
   it("shows loading state while create edition request is in flight", async () => {
@@ -121,12 +131,6 @@ describe("App admin MVP flows", () => {
       editionId: number;
       year: number;
       createdAt: string;
-      cleared: {
-        teams: boolean;
-        predictions: boolean;
-        stageResults: boolean;
-        standings: boolean;
-      };
     }) => void;
 
     vi.spyOn(TourApiClient.prototype, "createEdition").mockImplementation(
@@ -148,21 +152,15 @@ describe("App admin MVP flows", () => {
     });
 
     expect(screen.getAllByRole("button", { name: "Saving..." })).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Save reserve budget" })).toHaveProperty("disabled", true);
+    expect(screen.queryByRole("button", { name: "Save reserve budget" })).toBeNull();
 
     resolveCreateEdition({
       editionId: 12,
       year: 2029,
-      createdAt: "2026-11-22T10:00:00Z",
-      cleared: {
-        teams: true,
-        predictions: true,
-        stageResults: true,
-        standings: true
-      }
+      createdAt: "2026-11-22T10:00:00Z"
     });
 
-    expect(await screen.findByText("Edition 12 created for year 2029.")).toBeDefined();
+    expect(await screen.findByText("Edition 2029 created and active.")).toBeDefined();
   });
 
   it("loads admin context and pre-fills editable fields from current edition", async () => {
@@ -171,6 +169,7 @@ describe("App admin MVP flows", () => {
       .mockResolvedValueOnce({
         editionId: 9,
         year: 2027,
+        isActive: true,
         entryDeadline: "2027-06-01T12:34:00Z",
         reserveBudget: 18,
         requiredNationality: "FRA",
@@ -180,6 +179,7 @@ describe("App admin MVP flows", () => {
       .mockResolvedValueOnce({
         editionId: 9,
         year: 2027,
+        isActive: true,
         entryDeadline: "2027-06-02T12:34:00Z",
         reserveBudget: 21,
         requiredNationality: "ESP",
@@ -193,7 +193,6 @@ describe("App admin MVP flows", () => {
 
     await waitFor(() => {
       expect(getCurrentEditionSpy).toHaveBeenCalledTimes(1);
-      expect(getInputByLabel("Edition id").value).toBe("9");
       expect(getInputByLabel("Reserve budget").value).toBe("18");
       expect(getInputByLabel("3-letter code").value).toBe("FRA");
       expect(getInputByLabel("Comma-separated stages").value).toBe("4,9");
@@ -209,7 +208,7 @@ describe("App admin MVP flows", () => {
     expect(screen.getAllByText("No changes to save.")).toHaveLength(4);
 
     expect(screen.getByText("Edition 2027 - Stage 4")).toBeDefined();
-    expect(screen.getByText("#9 (2027)")).toBeDefined();
+    expect(screen.getByText("2027 (active)")).toBeDefined();
     expect(screen.getByText("4, 9")).toBeDefined();
     expect(screen.queryByRole("button", { name: "Reset reserve budget" })).toBeNull();
 
@@ -247,9 +246,7 @@ describe("App admin MVP flows", () => {
       locked: false
     });
 
-    renderAdminView();
-
-    setInputValue("Edition id", "7");
+    await loadAdminContext(7);
     setInputValue("3-letter code", " bel ");
     fireEvent.click(screen.getByRole("button", { name: "Save required nationality" }));
 
@@ -267,9 +264,7 @@ describe("App admin MVP flows", () => {
       locked: false
     });
 
-    renderAdminView();
-
-    setInputValue("Edition id", "5");
+    await loadAdminContext(5);
     setInputValue("Comma-separated stages", "12, 3, 12, 1");
     fireEvent.click(screen.getByRole("button", { name: "Save double points stages" }));
 
@@ -280,24 +275,19 @@ describe("App admin MVP flows", () => {
     expect(getInputByLabel("Comma-separated stages").value).toBe("1,3,12");
   });
 
-  it("shows error message when edition id is invalid for admin save actions", async () => {
+  it("does not offer edition writes before an active context is loaded", async () => {
     const reserveBudgetSpy = vi.spyOn(TourApiClient.prototype, "updateReserveBudget");
 
     renderAdminView();
 
-    setInputValue("Edition id", "0");
-    fireEvent.click(screen.getByRole("button", { name: "Save reserve budget" }));
-
     expect(reserveBudgetSpy).not.toHaveBeenCalled();
-    expect(await screen.findByText("Enter a valid edition id.")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Save reserve budget" })).toBeNull();
   });
 
   it("shows API error message for failed reserve budget update", async () => {
     vi.spyOn(TourApiClient.prototype, "updateReserveBudget").mockRejectedValue(new Error("backend unavailable"));
 
-    renderAdminView();
-
-    setInputValue("Edition id", "3");
+    await loadAdminContext(3);
     setInputValue("Reserve budget", "42");
     fireEvent.click(screen.getByRole("button", { name: "Save reserve budget" }));
 
@@ -320,13 +310,7 @@ describe("App admin MVP flows", () => {
     vi.spyOn(TourApiClient.prototype, "createEdition").mockResolvedValue({
       editionId: 15,
       year: 2030,
-      createdAt: "2026-11-22T11:00:00Z",
-      cleared: {
-        teams: true,
-        predictions: true,
-        stageResults: true,
-        standings: true
-      }
+      createdAt: "2026-11-22T11:00:00Z"
     });
 
     renderAdminView();
@@ -334,14 +318,14 @@ describe("App admin MVP flows", () => {
     setInputValue("Edition year", "2030");
     fireEvent.click(screen.getByRole("button", { name: "Create edition" }));
 
-    expect(await screen.findByText("Edition 15 created for year 2030.")).toBeDefined();
+    expect(await screen.findByText("Edition 2030 created and active.")).toBeDefined();
 
     await new Promise((resolve) => {
       window.setTimeout(resolve, 3100);
     });
 
     await waitFor(() => {
-      expect(screen.queryByText("Edition 15 created for year 2030.")).toBeNull();
+      expect(screen.queryByText("Edition 2030 created and active.")).toBeNull();
     });
   });
 
@@ -350,17 +334,29 @@ describe("App admin MVP flows", () => {
     try {
       renderAdminView();
 
-      setInputValue("Edition id", "0");
-      fireEvent.click(screen.getByRole("button", { name: "Save reserve budget" }));
+      setInputValue("Edition year", "2019");
+      fireEvent.click(screen.getByRole("button", { name: "Create edition" }));
 
       await Promise.resolve();
-      expect(screen.getByText("Enter a valid edition id.")).toBeDefined();
+      expect(screen.getByText("Edition year must be an integer from 2020 onward.")).toBeDefined();
 
       vi.advanceTimersByTime(5000);
-      expect(screen.getByText("Enter a valid edition id.")).toBeDefined();
+      expect(screen.getByText("Edition year must be an integer from 2020 onward.")).toBeDefined();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("reports rejected rider workbooks without claiming an import", async () => {
+    const importSpy = vi.spyOn(TourApiClient.prototype, "importRiders").mockResolvedValue({
+      status: "REJECTED", rowsProcessed: 0, errors: ["Row 2: invalid value."]
+    });
+    await loadAdminContext(7);
+    const file = new File(["bad workbook"], "riders.xlsx");
+    fireEvent.change(screen.getByLabelText("Rider workbook"), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole("button", { name: "Import riders" }));
+    expect(await screen.findByText("Import rejected: Row 2: invalid value.")).toBeDefined();
+    expect(importSpy).toHaveBeenCalledWith(7, file);
   });
 });
 
@@ -438,6 +434,7 @@ describe("App player entry flows", () => {
     vi.spyOn(TourApiClient.prototype, "getCurrentEdition").mockResolvedValue({
       editionId: 1,
       year: 2027,
+      isActive: true,
       entryDeadline: "2027-07-01T12:00:00Z",
       reserveBudget: 30,
       requiredNationality: "FRA",
@@ -689,6 +686,7 @@ describe("App player entry flows", () => {
     vi.spyOn(TourApiClient.prototype, "getCurrentEdition").mockResolvedValue({
       editionId: 1,
       year: 2027,
+      isActive: true,
       entryDeadline: "2027-07-01T12:00:00Z",
       reserveBudget: 30,
       requiredNationality: "FRA",
@@ -803,6 +801,7 @@ describe("App player entry flows", () => {
     vi.spyOn(TourApiClient.prototype, "getCurrentEdition").mockResolvedValue({
       editionId: 1,
       year: 2027,
+      isActive: true,
       entryDeadline: "2027-07-01T12:00:00Z",
       reserveBudget: 30,
       requiredNationality: "FRA",
@@ -903,6 +902,7 @@ describe("App player entry flows", () => {
     vi.spyOn(TourApiClient.prototype, "getCurrentEdition").mockResolvedValue({
       editionId: 1,
       year: 2027,
+      isActive: true,
       entryDeadline: "2027-07-01T12:00:00Z",
       reserveBudget: 30,
       requiredNationality: "FRA",
@@ -960,6 +960,93 @@ describe("App player entry flows", () => {
         ]
       });
     });
+  });
+});
+
+describe("Edition browsing", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    window.history.replaceState(null, "", "/");
+  });
+
+  afterEach(cleanup);
+
+  it("shows accepted public entries and published stage and final results", async () => {
+    const edition = { editionId: 1, year: 2026, isActive: true, entryDeadline: "2026-07-01T12:00:00Z",
+      reserveBudget: 20, requiredNationality: "FRA", currentStage: 21, doublePointsStages: [] };
+    const standing = { rank: 1, playerId: 1, playerName: "Alice", teamName: "Accepted", totalPoints: 42 };
+    vi.spyOn(TourApiClient.prototype, "listEditions").mockResolvedValue({ editions: [edition] });
+    vi.spyOn(TourApiClient.prototype, "getCurrentEdition").mockResolvedValue(edition);
+    vi.spyOn(TourApiClient.prototype, "getStandings").mockResolvedValue({ editionId: 1, stage: 21, standings: [standing] });
+    vi.spyOn(TourApiClient.prototype, "getPlayerStandingDetail").mockResolvedValue({ editionId: 1, stage: 21, player: standing, stageHistory: [] });
+    vi.spyOn(TourApiClient.prototype, "listRiders").mockResolvedValue({ editionId: 1, riders: [
+      { riderId: 3, gameRiderNumber: 3, raceBibNumber: 3, name: "Rider Three", value: 10, nationality: "FRA", withdrawn: false }
+    ] });
+    vi.spyOn(TourApiClient.prototype, "getSubmittedEntry").mockResolvedValue({
+      entry: { editionId: 1, playerId: 1, status: "SUBMITTED", teamName: "Accepted", riderIds: [3], finisherCountPrediction: 150 },
+      predictions: { editionId: 1, playerId: 1, predictions: [{ classification: "GENERAL", riderIds: [3] }] }
+    });
+    vi.spyOn(TourApiClient.prototype, "getPublishedStageResult").mockResolvedValue({
+      editionId: 1, stageNumber: 1, finishers: [{ place: 1, raceBibNumber: 3 }], lastFive: [],
+      jerseyLeaders: { yellow: 3, points: 3, mountains: 3, white: 3 }
+    });
+    vi.spyOn(TourApiClient.prototype, "getPublishedFinalResults").mockResolvedValue({
+      editionId: 1, generalTop5RiderIds: [3], pointsTop5RiderIds: [3], mountainsTop5RiderIds: [3], finisherCount: 150
+    });
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Load Current Standings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "View" }));
+    expect(await screen.findByText("Riders: Rider Three")).toBeDefined();
+    expect(screen.getByText("Predicted finishers: 150")).toBeDefined();
+    expect(screen.getByText("GENERAL: Rider Three")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "View stage result" }));
+    expect(await screen.findByText("Finishers: 1: bib 3")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "View final results" }));
+    expect(await screen.findByText("General: Rider Three")).toBeDefined();
+    expect(screen.getByText("Finishers: 150")).toBeDefined();
+  });
+
+  it("browses historical data without offering edits and returns to the active edition", async () => {
+    const historical = {
+      editionId: 1, year: 2026, isActive: false, entryDeadline: "2026-07-01T12:00:00Z",
+      reserveBudget: 25, requiredNationality: "FRA", currentStage: 21, doublePointsStages: [5]
+    };
+    const active = { ...historical, editionId: 2, year: 2027, isActive: true, entryDeadline: null, currentStage: 1 };
+    vi.spyOn(TourApiClient.prototype, "listEditions").mockResolvedValue({ editions: [active, historical] });
+    vi.spyOn(TourApiClient.prototype, "getEdition").mockResolvedValue(historical);
+    vi.spyOn(TourApiClient.prototype, "getCurrentEdition").mockResolvedValue(active);
+    vi.spyOn(TourApiClient.prototype, "getStandings").mockResolvedValue({ editionId: 1, stage: 21, standings: [] });
+    vi.spyOn(TourApiClient.prototype, "listRiders").mockImplementation(async (editionId) => ({ editionId, riders: [] }));
+    vi.spyOn(TourApiClient.prototype, "getCurrentEntry").mockImplementation(async (editionId) => ({
+      editionId, playerId: 1, status: "SUBMITTED", teamName: "Old team", riderIds: [], finisherCountPrediction: 150
+    }));
+    vi.spyOn(TourApiClient.prototype, "getCurrentPredictions").mockImplementation(async (editionId) => ({
+      editionId, playerId: 1, predictions: []
+    }));
+    vi.spyOn(TourApiClient.prototype, "getCurrentPlayerProfile").mockResolvedValue({ playerId: 1, username: "one", displayName: "One" });
+
+    render(<App />);
+    await screen.findByRole("option", { name: "2026 — Historical (read-only)" });
+    fireEvent.change(screen.getByLabelText("Browse edition"), { target: { value: "1" } });
+    await screen.findByText("Edition 2026 - Stage 21");
+    expect(screen.getByText("Viewed edition (historical, read-only)")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Admin" }));
+    await screen.findByText("2026 (historical, read-only)");
+    expect(screen.queryByRole("button", { name: "Save reserve budget" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Import riders" })).toBeNull();
+    expect(screen.queryByText("Stage results administration")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "My Team" }));
+    await screen.findByText("SUBMITTED: Old team");
+    expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save predictions" })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Browse edition"), { target: { value: "current" } });
+    expect(await screen.findByText("Entry is unavailable until the deadline is configured.")).toBeDefined();
+    expect(screen.getByText("Viewed edition (active)")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Save draft" }).closest("fieldset")?.disabled).toBe(true);
   });
 });
 

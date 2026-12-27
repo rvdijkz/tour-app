@@ -59,6 +59,7 @@ public class StandingsCalculationService {
     private final StandingRepository standingRepository;
     private final StageLineupResolver stageLineupResolver;
     private final StageScoringService stageScoringService;
+    private final EditionLifecycle editionLifecycle;
 
     public StandingsCalculationService(
         EditionRepository editionRepository,
@@ -72,7 +73,8 @@ public class StandingsCalculationService {
         StageHistoryRepository stageHistoryRepository,
         StandingRepository standingRepository,
         StageLineupResolver stageLineupResolver,
-        StageScoringService stageScoringService
+        StageScoringService stageScoringService,
+        EditionLifecycle editionLifecycle
     ) {
         this.editionRepository = editionRepository;
         this.doublePointsStageRepository = doublePointsStageRepository;
@@ -86,11 +88,12 @@ public class StandingsCalculationService {
         this.standingRepository = standingRepository;
         this.stageLineupResolver = stageLineupResolver;
         this.stageScoringService = stageScoringService;
+        this.editionLifecycle = editionLifecycle;
     }
 
     @Transactional
     public StageCalculationResponse calculateStage(long editionId, int stageNumber) {
-        EditionEntity edition = getEdition(editionId);
+        EditionEntity edition = editionLifecycle.requireActive(editionId);
         PendingStageResultEntity pendingInput = pendingStageResultRepository.findByEditionIdAndStageNumber(editionId, stageNumber).orElse(null);
         StageResultEntity stageResult = pendingInput == null
             ? stageResultRepository.findByEditionIdAndStageNumber(editionId, stageNumber)
@@ -117,7 +120,7 @@ public class StandingsCalculationService {
 
     @Transactional
     public FinalResultsResponse calculateFinalResults(long editionId) {
-        getEdition(editionId);
+        editionLifecycle.requireActive(editionId);
         StageResultEntity finalStage = stageResultRepository.findByEditionIdAndStageNumber(editionId, FINAL_STAGE_NUMBER)
             .orElseThrow(() -> ApiException.conflict("FINAL_RESULTS_LOCKED", "Final results require a calculated stage 21 result."));
         if (!Boolean.TRUE.equals(finalStage.getPublished())) {

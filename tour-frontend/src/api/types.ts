@@ -21,15 +21,12 @@ export interface UpdatePlayerProfileRequest {
 /**
  * Public edition summary payload returned by the backend API.
  */
-export interface EditionSummary {
-  editionId: number;
-  year: number;
-  entryDeadline: string;
-  reserveBudget: number;
-  requiredNationality: string;
-  currentStage: number;
-  doublePointsStages: number[];
-}
+export type EditionSummary = components["schemas"]["EditionSummary"];
+export type EditionListResponse = components["schemas"]["EditionListResponse"];
+export type SubmittedEntryResponse = components["schemas"]["SubmittedEntryResponse"];
+export type PublishedStageResult = components["schemas"]["PublishedStageResult"];
+export type PublishedFinalResults = components["schemas"]["PublishedFinalResults"];
+export type RiderImportResponse = components["schemas"]["RiderImportResponse"];
 
 /**
  * Public rider summary payload returned by the backend API.
@@ -114,23 +111,11 @@ export interface PlayerStandingDetail {
   stageHistory: StageHistoryItem[];
 }
 
-export interface ClearedDataSummary {
-  teams: boolean;
-  predictions: boolean;
-  stageResults: boolean;
-  standings: boolean;
-}
-
 export interface CreateEditionRequest {
   year: number;
 }
 
-export interface CreateEditionResponse {
-  editionId: number;
-  year: number;
-  createdAt: string;
-  cleared: ClearedDataSummary;
-}
+export type CreateEditionResponse = components["schemas"]["CreateEditionResponse"];
 
 export interface UpdateDeadlineRequest {
   entryDeadline: string;

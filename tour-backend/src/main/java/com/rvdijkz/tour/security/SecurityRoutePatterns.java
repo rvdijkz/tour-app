@@ -6,10 +6,15 @@ public final class SecurityRoutePatterns {
         "/health",
         "/actuator/health",
         "/actuator/info",
+        "/editions",
         "/editions/current",
+        "/editions/*",
         "/editions/*/riders",
         "/editions/*/standings",
-        "/editions/*/standings/*"
+        "/editions/*/standings/*",
+        "/editions/*/entries/*/submitted",
+        "/editions/*/stages/*/results",
+        "/editions/*/final-results"
     };
 
     public static final String[] PLAYER_ENDPOINTS = {

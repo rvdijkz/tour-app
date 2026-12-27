@@ -39,6 +39,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/editions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List editions available for browsing
+         * @description Returns active and historical editions; an empty list is returned when none exist. Browsing does not change the active edition.
+         */
+        get: operations["listEditions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/editions/current": {
         parameters: {
             query?: never;
@@ -48,6 +68,23 @@ export interface paths {
         };
         /** Get active edition metadata */
         get: operations["getCurrentEdition"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/editions/{editionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the configuration and status of an edition */
+        get: operations["getEdition"];
         put?: never;
         post?: never;
         delete?: never;
@@ -107,6 +144,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/editions/{editionId}/entries/{playerId}/submitted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a player's accepted entry and predictions
+         * @description Returns only the latest accepted submission, including the team, finisher-count prediction and classification predictions. The entry becomes public only after the edition's entry deadline has first been reached and remains public during reopening. Unsubmitted drafts are never returned by this operation. Before visibility is permitted, the response must not expose the entry or predictions.
+         */
+        get: operations["getSubmittedEntry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/editions/{editionId}/stages/{stageNumber}/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a published stage result
+         * @description Returns only the last successfully published input, never a pending or failed correction.
+         */
+        get: operations["getPublishedStageResult"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/editions/{editionId}/final-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get published final classification results
+         * @description Returns only the last successfully published final results and actual finisher count.
+         */
+        get: operations["getPublishedFinalResults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/editions/{editionId}/entries/current": {
         parameters: {
             query?: never;
@@ -134,7 +231,7 @@ export interface paths {
         get?: never;
         /**
          * Save or update current player's draft entry
-         * @description When displayName is provided, the account name and draft entry are saved together atomically.
+         * @description Only the active edition can be changed and its entry deadline must be set and not yet reached. When displayName is provided, the account name and draft entry are saved together atomically.
          */
         put: operations["saveEntryDraft"];
         post?: never;
@@ -153,7 +250,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Submit current player's entry as final */
+        /**
+         * Submit current player's entry as final
+         * @description Only the active edition can be changed; its entry deadline must be set and not yet reached.
+         */
         post: operations["submitEntry"];
         delete?: never;
         options?: never;
@@ -186,7 +286,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Save or update classification predictions */
+        /**
+         * Save or update classification predictions
+         * @description Only the active edition can be changed; its entry deadline must be set and not yet reached.
+         */
         put: operations["savePredictions"];
         post?: never;
         delete?: never;
@@ -204,7 +307,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a new annual edition and clear edition-scoped game data */
+        /**
+         * Create and activate a new annual edition
+         * @description The year must be unique and later than every existing edition year; gaps are allowed. If an active edition exists, its latest saved stage 21 input must have been successfully calculated and published. The new edition receives a new, stable ID and becomes active; all existing editions and their data remain available read-only. Player accounts remain shared. The new edition starts without riders, entries, predictions, results or standings and has no entry deadline. Reserve budget, required nationality and double-points stages are copied from the latest edition without copying its configuration locks. If no edition exists, the defaults are 20, FRA, and no double-points stages. On rejection no edition or active selection changes. Final-classification publication is not a creation prerequisite.
+         */
         post: operations["createEdition"];
         delete?: never;
         options?: never;
@@ -255,7 +361,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Import riders for an edition from an Excel file */
+        /**
+         * Import riders for an edition from an Excel file
+         * @description Upload an .xlsx workbook whose first sheet starts with the columns gameRiderNumber, name, value, and nationality in that order. Each later non-empty row describes one rider. Game rider numbers are positive and unique, names contain 1 to 120 characters, values are whole numbers from 2 through 86, and nationalities are three alphanumeric characters. Race bib numbers are initially copied from game rider numbers. The complete workbook is validated before any data is changed; invalid files return a REJECTED result with errors. Existing rider identities are retained for matching game rider numbers, and removing riders referenced by saved predictions is rejected. Import is blocked after a team or stage result has been saved, and historical editions are read-only.
+         */
         post: operations["importRiders"];
         delete?: never;
         options?: never;
@@ -409,18 +518,26 @@ export interface components {
             /** Format: date-time */
             timestamp: string;
         };
+        EditionListResponse: {
+            editions: components["schemas"]["EditionSummary"][];
+        };
         EditionSummary: {
             /** Format: int64 */
             editionId: number;
             year: number;
-            /** Format: date-time */
-            entryDeadline: string;
+            /** @description True for the active edition; false for a historical, read-only edition. */
+            isActive: boolean;
+            /**
+             * Format: date-time
+             * @description Null until the administrator sets the deadline for this edition.
+             */
+            entryDeadline: string | null;
             reserveBudget: number;
             /** @description Three-character nationality code. */
             requiredNationality: string;
             /** @description The stage available for result entry; 0 indicates the race has not started and stage 1 is available. */
             currentStage: number;
-            doublePointsStages?: number[];
+            doublePointsStages: number[];
         };
         RiderListResponse: {
             /** Format: int64 */
@@ -498,6 +615,11 @@ export interface components {
             riderIds?: number[];
             finisherCountPrediction?: number | null;
         };
+        /** @description The latest accepted submitted versions, never an unsubmitted draft. */
+        SubmittedEntryResponse: {
+            entry: components["schemas"]["EntryResponse"];
+            predictions: components["schemas"]["PredictionsResponse"];
+        };
         EntryResponse: {
             /** Format: int64 */
             editionId: number;
@@ -540,6 +662,7 @@ export interface components {
         /** @enum {string} */
         ClassificationType: "GENERAL" | "POINTS" | "MOUNTAINS";
         CreateEditionRequest: {
+            /** @description Must be unique and later than every existing edition year. */
             year: number;
         };
         CreateEditionResponse: {
@@ -548,13 +671,6 @@ export interface components {
             year: number;
             /** Format: date-time */
             createdAt: string;
-            cleared: components["schemas"]["ClearedDataSummary"];
-        };
-        ClearedDataSummary: {
-            teams: boolean;
-            predictions: boolean;
-            stageResults: boolean;
-            standings: boolean;
         };
         CreatePlayerRequest: {
             username: string;
@@ -636,6 +752,17 @@ export interface components {
             points: number;
             mountains: number;
             white: number;
+        };
+        /** @description Last successfully published stage input; pending corrections are excluded. */
+        PublishedStageResult: components["schemas"]["SaveStageResultRequest"] & {
+            /** Format: int64 */
+            editionId: number;
+            stageNumber: number;
+        };
+        /** @description Last successfully published final classifications and actual finisher count. */
+        PublishedFinalResults: components["schemas"]["SaveFinalResultsRequest"] & {
+            /** Format: int64 */
+            editionId: number;
         };
         StageResultResponse: {
             /** Format: int64 */
@@ -723,7 +850,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description Request conflicts with current game state or lock conditions */
+        /** @description Request conflicts with current game state or lock conditions, including a write to a historical edition */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -732,7 +859,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description Rider import is blocked because at least one player has already saved a team */
+        /** @description Rider import is blocked because a team has already been saved or the edition is historical */
         RiderImportLockedConflict: {
             headers: {
                 [name: string]: unknown;
@@ -741,7 +868,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description Entry deadline cannot be reopened because stage results already exist */
+        /** @description Entry deadline cannot be reopened because stage results already exist, or the edition is historical */
         EntryReopenLockedConflict: {
             headers: {
                 [name: string]: unknown;
@@ -750,7 +877,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description Reserve budget is locked after the first team save and cannot be changed */
+        /** @description Reserve budget is locked after the first team save or the edition is historical */
         ReserveBudgetLockedConflict: {
             headers: {
                 [name: string]: unknown;
@@ -759,7 +886,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description Required nationality is locked after the first team save and cannot be changed */
+        /** @description Required nationality is locked after the first team save or the edition is historical */
         RequiredNationalityLockedConflict: {
             headers: {
                 [name: string]: unknown;
@@ -777,7 +904,7 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description Stage result cannot be saved because previous stage processing is incomplete */
+        /** @description Previous stage processing is incomplete or the edition is historical */
         StageSequenceConflict: {
             headers: {
                 [name: string]: unknown;
@@ -795,8 +922,26 @@ export interface components {
                 "application/json": components["schemas"]["ErrorResponse"];
             };
         };
-        /** @description Stage calculation cannot run because required stage input is missing or invalid */
+        /** @description Required stage input is missing or invalid, or the edition is historical */
         StageCalculationConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description Historical edition data is read-only */
+        HistoricalEditionConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ErrorResponse"];
+            };
+        };
+        /** @description The year already exists, is not later than every existing year, or the active edition has not completed stage 21 */
+        EditionCreationConflict: {
             headers: {
                 [name: string]: unknown;
             };
@@ -806,6 +951,7 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
         EditionId: number;
         PlayerId: number;
         StageNumber: number;
@@ -885,6 +1031,26 @@ export interface operations {
             };
         };
     };
+    listEditions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Available editions and their configuration */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditionListResponse"];
+                };
+            };
+        };
+    };
     getCurrentEdition: {
         parameters: {
             query?: never;
@@ -906,11 +1072,36 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    getEdition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active or historical edition details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EditionSummary"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
     listRiders: {
         parameters: {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
             };
             cookie?: never;
@@ -934,6 +1125,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
             };
             cookie?: never;
@@ -957,6 +1149,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
                 playerId: components["parameters"]["PlayerId"];
             };
@@ -976,11 +1169,87 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    getSubmittedEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
+                editionId: components["parameters"]["EditionId"];
+                playerId: components["parameters"]["PlayerId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Publicly visible accepted submission */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubmittedEntryResponse"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getPublishedStageResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
+                editionId: components["parameters"]["EditionId"];
+                stageNumber: components["parameters"]["StageNumber"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Published stage result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedStageResult"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getPublishedFinalResults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
+                editionId: components["parameters"]["EditionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Published final results */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedFinalResults"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
     getCurrentEntry: {
         parameters: {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
             };
             cookie?: never;
@@ -1005,6 +1274,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
             };
             cookie?: never;
@@ -1027,6 +1297,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["HistoricalEditionConflict"];
         };
     };
     submitEntry: {
@@ -1034,6 +1305,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
             };
             cookie?: never;
@@ -1052,6 +1324,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["HistoricalEditionConflict"];
         };
     };
     getCurrentPredictions: {
@@ -1059,6 +1332,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
             };
             cookie?: never;
@@ -1083,6 +1357,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
             };
             cookie?: never;
@@ -1105,6 +1380,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["HistoricalEditionConflict"];
         };
     };
     createEdition: {
@@ -1132,6 +1408,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            409: components["responses"]["EditionCreationConflict"];
         };
     };
     createPlayer: {
@@ -1197,6 +1474,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
             };
             cookie?: never;
@@ -1231,6 +1509,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
             };
             cookie?: never;
@@ -1262,6 +1541,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
             };
             cookie?: never;
@@ -1293,6 +1573,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
             };
             cookie?: never;
@@ -1324,6 +1605,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
             };
             cookie?: never;
@@ -1355,6 +1637,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
                 stageNumber: components["parameters"]["StageNumber"];
             };
@@ -1381,6 +1664,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
                 stageNumber: components["parameters"]["StageNumber"];
             };
@@ -1413,6 +1697,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
                 stageNumber: components["parameters"]["StageNumber"];
             };
@@ -1445,6 +1730,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
                 stageNumber: components["parameters"]["StageNumber"];
             };
@@ -1473,6 +1759,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
             };
             cookie?: never;
@@ -1504,6 +1791,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                /** @description Stable edition identifier. Edition-scoped write operations apply only to the active edition; historical editions are read-only and writes return 409 HISTORICAL_EDITION_READ_ONLY without changing data. */
                 editionId: components["parameters"]["EditionId"];
             };
             cookie?: never;

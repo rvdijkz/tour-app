@@ -7,5 +7,6 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface EditionRepository extends JpaRepository<EditionEntity, Long> {
 
 	Optional<EditionEntity> findTopByOrderByYearDescIdDesc();
+	boolean existsByYear(Integer year);
 }
 

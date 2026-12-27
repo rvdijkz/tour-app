@@ -6,6 +6,11 @@ import type {
   DoublePointsStagesConfigurationResponse,
   EntryResponse,
   EditionSummary,
+  EditionListResponse,
+  SubmittedEntryResponse,
+  PublishedStageResult,
+  PublishedFinalResults,
+  RiderImportResponse,
   HealthResponse,
   PlayerProfileResponse,
   UpdatePlayerProfileRequest,
@@ -42,6 +47,26 @@ export class TourApiClient {
 
   getCurrentEdition(): Promise<EditionSummary> {
     return this.httpClient.request<EditionSummary>("/editions/current");
+  }
+
+  listEditions(): Promise<EditionListResponse> {
+    return this.httpClient.request<EditionListResponse>("/editions");
+  }
+
+  getEdition(editionId: number): Promise<EditionSummary> {
+    return this.httpClient.request<EditionSummary>(`/editions/${editionId}`);
+  }
+
+  getSubmittedEntry(editionId: number, playerId: number): Promise<SubmittedEntryResponse> {
+    return this.httpClient.request<SubmittedEntryResponse>(`/editions/${editionId}/entries/${playerId}/submitted`);
+  }
+
+  getPublishedStageResult(editionId: number, stageNumber: number): Promise<PublishedStageResult> {
+    return this.httpClient.request<PublishedStageResult>(`/editions/${editionId}/stages/${stageNumber}/results`);
+  }
+
+  getPublishedFinalResults(editionId: number): Promise<PublishedFinalResults> {
+    return this.httpClient.request<PublishedFinalResults>(`/editions/${editionId}/final-results`);
   }
 
   listRiders(editionId: number): Promise<RiderListResponse> {
@@ -99,6 +124,15 @@ export class TourApiClient {
     return this.httpClient.request<CreateEditionResponse>("/admin/editions", {
       method: "POST",
       body: request
+    });
+  }
+
+  importRiders(editionId: number, file: File): Promise<RiderImportResponse> {
+    const body = new FormData();
+    body.append("file", file);
+    return this.httpClient.request<RiderImportResponse>(`/admin/editions/${editionId}/riders/import`, {
+      method: "POST",
+      body
     });
   }
 

@@ -1,0 +1,38 @@
+databaseChangeLog:
+  - changeSet:
+      id: 006-edition-lifecycle
+      author: tour-app
+      changes:
+        - dropNotNullConstraint:
+            tableName: edition
+            columnName: entry_deadline
+            columnDataType: timestamp with time zone
+        - addUniqueConstraint:
+            tableName: edition
+            columnNames: edition_year
+            constraintName: uq_edition_year
+        - addColumn:
+            tableName: edition
+            columns:
+              - column:
+                  name: deadline_previously_reached
+                  type: boolean
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false
+        - createTable:
+            tableName: edition_lifecycle_lock
+            columns:
+              - column:
+                  name: id
+                  type: integer
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+        - insert:
+            tableName: edition_lifecycle_lock
+            columns:
+              - column:
+                  name: id
+                  valueNumeric: 1
+

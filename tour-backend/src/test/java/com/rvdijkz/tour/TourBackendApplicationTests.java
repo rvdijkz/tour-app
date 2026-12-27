@@ -32,6 +32,9 @@ import com.rvdijkz.tour.api.model.SavePredictionsRequest;
 import com.rvdijkz.tour.api.model.SaveStageResultRequest;
 import com.rvdijkz.tour.api.model.StageCalculationResponse;
 import com.rvdijkz.tour.api.model.UpdateReserveBudgetRequest;
+import com.rvdijkz.tour.api.model.UpdateDeadlineRequest;
+import com.rvdijkz.tour.api.model.UpdateDoublePointsStagesRequest;
+import com.rvdijkz.tour.api.model.UpdateRequiredNationalityRequest;
 import com.rvdijkz.tour.application.AdminApiService;
 import com.rvdijkz.tour.application.PlayerApiService;
 import com.rvdijkz.tour.application.PublicApiService;
@@ -122,12 +125,13 @@ class TourBackendApplicationTests {
     }
 
     @Test
-    void createEditionReplacesExistingEditionAndRetainsConfiguration() throws Exception {
+    void createEditionPreservesExistingEditionAndRetainsConfiguration() throws Exception {
         var existing = editionRepository.findById(EDITION_ID).orElseThrow();
         existing.setReserveBudget(31);
         existing.setRequiredNationality("NLD");
         existing.setCurrentStage(7);
         playerApiService.saveEntryDraft(EDITION_ID, new SaveEntryDraftRequest("Old team"));
+        seedPublishedStageTwentyOneForCurrentPlayer();
         entityManager.flush();
         long playerCount = ((Number) entityManager.createNativeQuery("select count(*) from player_account").getSingleResult()).longValue();
 
@@ -135,49 +139,134 @@ class TourBackendApplicationTests {
                 .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                 .content("{\"year\":2027}"))
             .andExpect(status().isCreated())
-            .andExpect(jsonPath("$.editionId").value(EDITION_ID))
+            .andExpect(jsonPath("$.editionId").value(2))
             .andExpect(jsonPath("$.year").value(2027))
-            .andExpect(jsonPath("$.cleared.teams").value(true));
+            .andExpect(jsonPath("$.cleared").doesNotExist());
         entityManager.flush();
         entityManager.clear();
 
-        var created = editionRepository.findById(EDITION_ID).orElseThrow();
+        var created = editionRepository.findById(2L).orElseThrow();
         assertThat(created.getYear()).isEqualTo(2027);
         assertThat(created.getReserveBudget()).isEqualTo(31);
         assertThat(created.getRequiredNationality()).isEqualTo("NLD");
         assertThat(created.getCurrentStage()).isEqualTo(1);
-        assertThat(entityManager.createNativeQuery("select stage_number from edition_double_points_stage order by stage_number").getResultList())
+        assertThat(created.getEntryDeadline()).isNull();
+        assertThat(editionRepository.findById(EDITION_ID).orElseThrow().getYear()).isEqualTo(2026);
+        assertThat(entityManager.createNativeQuery("select stage_number from edition_double_points_stage where edition_id = 2 order by stage_number").getResultList())
             .containsExactly(5, 12);
         assertThat(((Number) entityManager.createNativeQuery("select count(*) from player_account").getSingleResult()).longValue())
             .isEqualTo(playerCount);
         assertThat(((Number) entityManager.createNativeQuery("select count(*) from player_entry_version").getSingleResult()).longValue())
-            .isZero();
+            .isGreaterThan(0);
         assertThat(((Number) entityManager.createNativeQuery("select count(*) from rider").getSingleResult()).longValue())
-            .isZero();
+            .isGreaterThan(0);
+        mockMvc.perform(get("/editions"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.editions[0].isActive").value(true))
+            .andExpect(jsonPath("$.editions[1].isActive").value(false));
+        String editionJson = mockMvc.perform(get("/editions/2")).andExpect(status().isOk())
+            .andReturn().getResponse().getContentAsString();
+        assertThat(objectMapper.readTree(editionJson).has("entryDeadline")).isTrue();
+        assertThat(objectMapper.readTree(editionJson).get("entryDeadline").isNull()).isTrue();
+        List<org.assertj.core.api.ThrowableAssert.ThrowingCallable> historicalWrites = List.of(
+            () -> adminApiService.updateEditionDeadline(EDITION_ID, new UpdateDeadlineRequest(OffsetDateTime.now().plusDays(1))),
+            () -> adminApiService.updateReserveBudget(EDITION_ID, new UpdateReserveBudgetRequest(22)),
+            () -> adminApiService.updateRequiredNationality(EDITION_ID, new UpdateRequiredNationalityRequest("FRA")),
+            () -> adminApiService.updateDoublePointsStages(EDITION_ID, new UpdateDoublePointsStagesRequest(List.of(1))),
+            () -> adminApiService.importRiders(EDITION_ID, null),
+            () -> adminApiService.saveStageResult(EDITION_ID, 21, validStageResultRequest()),
+            () -> adminApiService.correctStageResult(EDITION_ID, 21, validStageResultRequest()),
+            () -> adminApiService.calculateStage(EDITION_ID, 21),
+            () -> adminApiService.saveFinalResults(EDITION_ID, validFinalResultsRequest()),
+            () -> adminApiService.correctFinalResults(EDITION_ID, validFinalResultsRequest()),
+            () -> playerApiService.saveEntryDraft(EDITION_ID, validEntryDraftRequest()),
+            () -> playerApiService.savePredictions(EDITION_ID, validPredictionsRequest()),
+            () -> playerApiService.submitEntry(EDITION_ID)
+        );
+        for (var write : historicalWrites) {
+            assertThatThrownBy(write).isInstanceOf(ApiException.class)
+                .extracting(exception -> ((ApiException) exception).getCode()).isEqualTo("HISTORICAL_EDITION_READ_ONLY");
+        }
+        mockMvc.perform(put("/editions/{editionId}/entries/draft", EDITION_ID)
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("{\"teamName\":\"No change\"}"))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("HISTORICAL_EDITION_READ_ONLY"));
     }
 
     @Test
-    void createEditionWorksWithoutAnExistingEdition() throws Exception {
+    void createEditionRejectsUnfinishedAndDuplicateYears() throws Exception {
         mockMvc.perform(post("/admin/editions")
                 .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                 .content("{\"year\":2027}"))
-            .andExpect(status().isCreated());
-        entityManager.flush();
-        entityManager.createNativeQuery("delete from edition_double_points_stage").executeUpdate();
-        entityManager.createNativeQuery("delete from edition").executeUpdate();
-        entityManager.clear();
-
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("EDITION_NOT_FINISHED"));
         mockMvc.perform(post("/admin/editions")
                 .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
-                .content("{\"year\":2028}"))
-            .andExpect(status().isCreated())
-            .andExpect(jsonPath("$.editionId").value(EDITION_ID))
-            .andExpect(jsonPath("$.year").value(2028));
+                .content("{\"year\":2026}"))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("DUPLICATE_EDITION_YEAR"));
+    }
+
+    @Test
+    void firstEditionUsesDefaultsAndAnUnsetDeadline() throws Exception {
+        for (String table : List.of("stage_history", "standing", "stage_result_pending", "stage_result", "final_result",
+                "player_entry_version", "player_prediction_version", "rider", "edition_double_points_stage", "edition")) {
+            entityManager.createNativeQuery("delete from " + table).executeUpdate();
+        }
+        entityManager.clear();
+        mockMvc.perform(get("/editions")).andExpect(status().isOk()).andExpect(jsonPath("$.editions.length()").value(0));
+        mockMvc.perform(post("/admin/editions").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("{\"year\":2030}"))
+            .andExpect(status().isCreated()).andExpect(jsonPath("$.editionId").value(1));
         entityManager.flush();
         entityManager.clear();
-        var created = editionRepository.findById(EDITION_ID).orElseThrow();
-        assertThat(created.getReserveBudget()).isEqualTo(20);
-        assertThat(created.getRequiredNationality()).isEqualTo("FRA");
+        var edition = editionRepository.findById(1L).orElseThrow();
+        assertThat(edition.getEntryDeadline()).isNull();
+        assertThat(edition.getReserveBudget()).isEqualTo(20);
+        assertThat(edition.getRequiredNationality()).isEqualTo("FRA");
+        assertThat(entityManager.createNativeQuery("select count(*) from edition_double_points_stage").getSingleResult())
+            .isEqualTo(0L);
+        mockMvc.perform(put("/editions/1/entries/draft").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("{\"teamName\":\"Too early\"}"))
+            .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ENTRY_CLOSED"));
+    }
+
+    @Test
+    void pendingFinalStageCorrectionBlocksSuccessorAndKeepsPublishedResultVisible() throws Exception {
+        seedPublishedStageTwentyOneForCurrentPlayer();
+        adminApiService.correctStageResult(EDITION_ID, 21, validStageResultRequest());
+        entityManager.flush();
+        mockMvc.perform(get("/editions/1/stages/21/results"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.finishers[0].raceBibNumber").value(1));
+        mockMvc.perform(post("/admin/editions").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("{\"year\":2027}"))
+            .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("EDITION_NOT_FINISHED"));
+    }
+
+    @Test
+    void acceptedSubmissionRemainsPublicDuringReopeningAndDraftsRemainPrivate() throws Exception {
+        playerApiService.saveEntryDraft(EDITION_ID, validEntryDraftRequest());
+        playerApiService.savePredictions(EDITION_ID, validPredictionsRequest());
+        playerApiService.submitEntry(EDITION_ID);
+        mockMvc.perform(get("/editions/1/entries/1/submitted"))
+            .andExpect(status().isForbidden());
+
+        editionRepository.findById(EDITION_ID).orElseThrow().setEntryDeadline(OffsetDateTime.now().minusMinutes(1));
+        adminApiService.updateEditionDeadline(EDITION_ID, new UpdateDeadlineRequest(OffsetDateTime.now().plusDays(1)));
+        playerApiService.saveEntryDraft(EDITION_ID, new SaveEntryDraftRequest("Private draft"));
+        mockMvc.perform(get("/editions/1/entries/1/submitted"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.entry.teamName").value("Submitted Team"))
+            .andExpect(jsonPath("$.predictions.predictions.length()").value(3));
+
+        playerApiService.saveEntryDraft(EDITION_ID, validEntryDraftRequest().teamName("New accepted team"));
+        playerApiService.submitEntry(EDITION_ID);
+        mockMvc.perform(get("/editions/1/entries/1/submitted"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.entry.teamName").value("New accepted team"));
+        mockMvc.perform(patch("/admin/editions/1/double-points-stages")
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("{\"doublePointsStages\":[1]}"))
+            .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("DOUBLE_POINTS_LOCKED"));
     }
 
     @Test
@@ -721,6 +810,8 @@ class TourBackendApplicationTests {
         );
         adminApiService.calculateStage(EDITION_ID, 2);
 
+        assertThat(publicApiService.getPlayerStandingDetail(EDITION_ID, 1L).getStageHistory()).isEmpty();
+        editionRepository.findById(EDITION_ID).orElseThrow().setEntryDeadline(OffsetDateTime.now().minusMinutes(1));
         PlayerStandingDetail detail = publicApiService.getPlayerStandingDetail(EDITION_ID, 1L);
 
         assertThat(detail.getStage()).isEqualTo(2);
@@ -782,6 +873,7 @@ class TourBackendApplicationTests {
         );
         adminApiService.calculateStage(EDITION_ID, 2);
 
+        editionRepository.findById(EDITION_ID).orElseThrow().setEntryDeadline(OffsetDateTime.now().minusMinutes(1));
         mockMvc.perform(get("/editions/{editionId}/standings/{playerId}", EDITION_ID, 1L))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.editionId").value(1))

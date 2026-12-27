@@ -7,6 +7,9 @@ import { TourApiClient } from "./api/tourApiClient";
 import type {
   ClassificationType,
   EditionSummary,
+  SubmittedEntryResponse,
+  PublishedStageResult,
+  PublishedFinalResults,
   EntryResponse,
   PredictionsResponse,
   PlayerStandingDetail,
@@ -57,11 +60,10 @@ import {
 } from "./ui/riderPresentation";
 
 type AppView = "standings" | "riders" | "entry" | "admin";
-type AdminAction = "createEdition" | "entryDeadline" | "reserveBudget" | "requiredNationality" | "doublePointsStages";
+type AdminAction = "createEdition" | "riderImport" | "entryDeadline" | "reserveBudget" | "requiredNationality" | "doublePointsStages";
 type AdminSectionKey =
   | "context"
   | "createEdition"
-  | "targetEdition"
   | "entryDeadline"
   | "reserveBudget"
   | "requiredNationality"
@@ -108,7 +110,8 @@ function formatEditionLabel(year: number, stage: number): string {
   return `Edition ${year} - Stage ${stage}`;
 }
 
-function toDateTimeLocalValue(isoDateTime: string): string {
+function toDateTimeLocalValue(isoDateTime: string | null): string {
+  if (isoDateTime === null) return "";
   const parsed = new Date(isoDateTime);
   if (Number.isNaN(parsed.getTime())) {
     return "";
@@ -119,7 +122,8 @@ function toDateTimeLocalValue(isoDateTime: string): string {
   return localDate.toISOString().slice(0, 16);
 }
 
-function formatDateTimeForDisplay(isoDateTime: string): string {
+function formatDateTimeForDisplay(isoDateTime: string | null): string {
+  if (isoDateTime === null) return "Not set";
   const parsed = new Date(isoDateTime);
   if (Number.isNaN(parsed.getTime())) {
     return isoDateTime;
@@ -170,6 +174,15 @@ export default function App() {
   const [activeView, setActiveView] = useState<AppView>(VIEW_STANDINGS);
   const [editionLabel, setEditionLabel] = useState<string>("No edition loaded");
   const [activeEditionId, setActiveEditionId] = useState<number | null>(null);
+  const [editions, setEditions] = useState<EditionSummary[]>([]);
+  const [browsedEditionId, setBrowsedEditionId] = useState<number | null>(null);
+  const [publicSubmission, setPublicSubmission] = useState<SubmittedEntryResponse | null>(null);
+  const [publicSubmissionMessage, setPublicSubmissionMessage] = useState<string>("");
+  const [publishedStage, setPublishedStage] = useState<PublishedStageResult | null>(null);
+  const [publishedFinal, setPublishedFinal] = useState<PublishedFinalResults | null>(null);
+  const [publishedStageNumber, setPublishedStageNumber] = useState<string>("1");
+  const [publishedResultsMessage, setPublishedResultsMessage] = useState<string>("");
+  const [isLoadingPublishedResults, setIsLoadingPublishedResults] = useState<boolean>(false);
   const [standings, setStandings] = useState<StandingRow[]>([]);
   const [riders, setRiders] = useState<RiderSummary[]>([]);
   const [selectedPlayerDetail, setSelectedPlayerDetail] = useState<PlayerStandingDetail | null>(null);
@@ -193,7 +206,6 @@ export default function App() {
   const [riderSort, setRiderSort] = useState<RiderSort>(RIDER_SORT_NAME);
   const [isDashboardStateHydrated, setIsDashboardStateHydrated] = useState<boolean>(false);
   const [adminEditionYear, setAdminEditionYear] = useState<string>("2027");
-  const [adminEditionIdInput, setAdminEditionIdInput] = useState<string>("");
   const [adminEntryDeadline, setAdminEntryDeadline] = useState<string>("");
   const [adminReserveBudget, setAdminReserveBudget] = useState<string>("20");
   const [adminRequiredNationality, setAdminRequiredNationality] = useState<string>("NLD");
@@ -202,6 +214,7 @@ export default function App() {
   const [isLoadingAdmin, setIsLoadingAdmin] = useState<boolean>(false);
   const [activeAdminAction, setActiveAdminAction] = useState<AdminAction | null>(null);
   const [adminContext, setAdminContext] = useState<EditionSummary | null>(null);
+  const [adminRiderFile, setAdminRiderFile] = useState<File | null>(null);
   const [playerEntry, setPlayerEntry] = useState<EntryResponse | null>(null);
   const [entryTeamName, setEntryTeamName] = useState<string>("");
   const [playerProfile, setPlayerProfile] = useState<PlayerProfileResponse | null>(null);
@@ -241,6 +254,16 @@ export default function App() {
 
     return new TourApiClient(httpClient);
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void apiClient.listEditions().then((response) => {
+      if (!cancelled) setEditions(response.editions);
+    }).catch(() => {
+      if (!cancelled) setEditions([]);
+    });
+    return () => { cancelled = true; };
+  }, [apiClient]);
 
   useEffect(() => {
     if (!isAvailableRidersOpen) return;
@@ -458,13 +481,11 @@ export default function App() {
     hasActiveRiderPreviewStageFilter ||
     hasActiveDetailStageFilter;
 
-  const adminContextEditionId = adminContext !== null ? String(adminContext.editionId) : "";
   const adminContextEntryDeadline = adminContext !== null ? toDateTimeLocalValue(adminContext.entryDeadline) : "";
   const adminContextReserveBudget = adminContext !== null ? String(adminContext.reserveBudget) : "";
   const adminContextRequiredNationality = adminContext !== null ? adminContext.requiredNationality : "";
   const adminContextDoublePointsStages = adminContext !== null ? adminContext.doublePointsStages.join(",") : "";
 
-  const isTargetEditionDirty = adminContext !== null && adminEditionIdInput !== adminContextEditionId;
   const isEntryDeadlineDirty = adminContext !== null && adminEntryDeadline !== adminContextEntryDeadline;
   const isReserveBudgetDirty = adminContext !== null && adminReserveBudget !== adminContextReserveBudget;
   const isRequiredNationalityDirty =
@@ -636,13 +657,28 @@ export default function App() {
     standingsTeamFilter
   ]);
 
-  const loadCurrentEditionData = async (view: AppView) => {
+  const loadCurrentEditionData = async (view: AppView, editionId: number | null = browsedEditionId) => {
     setIsLoading(true);
     setErrorMessage("");
     setActiveView(view);
+    setBrowsedEditionId(editionId);
+    setStandings([]);
+    setRiders([]);
+    setSelectedPlayerDetail(null);
+    setSelectedRider(null);
+    setPublicSubmission(null);
+    setPublicSubmissionMessage("");
+    setPublishedStage(null);
+    setPublishedFinal(null);
+    setPublishedResultsMessage("");
+    setIsAvailableRidersOpen(false);
+    setIsPredictionRidersOpen(false);
+    setAdminRiderFile(null);
+    applyEntryResponse(null);
+    applyPredictions({});
 
     try {
-      const edition = await apiClient.getCurrentEdition();
+      const edition = editionId === null ? await apiClient.getCurrentEdition() : await apiClient.getEdition(editionId);
       setActiveEditionId(edition.editionId);
       setAdminContext(edition);
 
@@ -669,7 +705,6 @@ export default function App() {
         const riderResponse = await apiClient.listRiders(edition.editionId);
         setRiders(riderResponse.riders);
         setEditionLabel(formatEditionLabel(edition.year, edition.currentStage));
-        setAdminEditionIdInput(String(edition.editionId));
         setAdminEntryDeadline(toDateTimeLocalValue(edition.entryDeadline));
         setAdminReserveBudget(String(edition.reserveBudget));
         setAdminRequiredNationality(edition.requiredNationality);
@@ -744,11 +779,23 @@ export default function App() {
 
     setIsLoadingDetail(true);
     setErrorMessage("");
+    setPublicSubmission(null);
+    setPublicSubmissionMessage("");
 
     try {
       const detail = await apiClient.getPlayerStandingDetail(activeEditionId, player.playerId);
       setSelectedPlayerDetail(detail);
       setDetailStageFilter(ALL_STAGES_FILTER);
+      try {
+        const [submission, riderList] = await Promise.all([
+          apiClient.getSubmittedEntry(activeEditionId, player.playerId),
+          apiClient.listRiders(activeEditionId)
+        ]);
+        setPublicSubmission(submission);
+        setRiders(riderList.riders);
+      } catch {
+        setPublicSubmissionMessage("Accepted entry and predictions are not available.");
+      }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : "Unknown error";
       setSelectedPlayerDetail(null);
@@ -1152,13 +1199,59 @@ export default function App() {
   };
 
   const parseAdminEditionId = (action: AdminAction): number | null => {
-    const parsed = Number(adminEditionIdInput);
-    if (!Number.isInteger(parsed) || parsed <= 0) {
-      setAdminFeedback({ action, message: "Enter a valid edition id.", kind: "error" });
+    if (adminContext === null || !adminContext.isActive) {
+      setAdminFeedback({ action, message: "Load the active edition before making changes.", kind: "error" });
       return null;
     }
 
-    return parsed;
+    return adminContext.editionId;
+  };
+
+  const loadPublishedStage = async () => {
+    const stage = Number(publishedStageNumber);
+    if (activeEditionId === null || !Number.isInteger(stage) || stage < 1 || stage > 21) {
+      setPublishedResultsMessage("Select a stage from 1 to 21.");
+      return;
+    }
+    setPublishedStage(null);
+    setPublishedResultsMessage("");
+    setIsLoadingPublishedResults(true);
+    try {
+      setPublishedStage(await apiClient.getPublishedStageResult(activeEditionId, stage));
+    } catch {
+      setPublishedResultsMessage("No published result is available for this stage.");
+    } finally {
+      setIsLoadingPublishedResults(false);
+    }
+  };
+
+  const loadPublishedFinal = async () => {
+    if (activeEditionId === null) return;
+    setPublishedFinal(null);
+    setPublishedResultsMessage("");
+    setIsLoadingPublishedResults(true);
+    try {
+      const [result, riderList] = await Promise.all([
+        apiClient.getPublishedFinalResults(activeEditionId), apiClient.listRiders(activeEditionId)
+      ]);
+      setPublishedFinal(result);
+      setRiders(riderList.riders);
+    } catch {
+      setPublishedResultsMessage("No published final results are available.");
+    } finally {
+      setIsLoadingPublishedResults(false);
+    }
+  };
+
+  const riderName = (id: number) => riders.find((rider) => rider.riderId === id)?.name ?? `Rider ${id}`;
+
+  const refreshEditionList = async () => {
+    try {
+      setEditions((await apiClient.listEditions()).editions);
+      setErrorMessage("");
+    } catch (error) {
+      setErrorMessage(`Failed to load editions: ${error instanceof Error ? error.message : "Unknown error"}`);
+    }
   };
 
   const createEdition = async () => {
@@ -1177,15 +1270,51 @@ export default function App() {
     setAdminFeedback(null);
     try {
       const response = await apiClient.createEdition({ year: parsedYear });
-      setAdminEditionIdInput(String(response.editionId));
+      setBrowsedEditionId(null);
+      await loadCurrentEditionData(VIEW_ADMIN, null);
+      try {
+        setEditions((await apiClient.listEditions()).editions);
+      } catch {
+        setEditions([]);
+      }
       setAdminFeedback({
         action: "createEdition",
-        message: `Edition ${response.editionId} created for year ${response.year}.`,
+        message: `Edition ${response.year} created and active.`,
         kind: "info"
       });
     } catch (error) {
       const nextError = error instanceof Error ? error.message : "Unknown error";
       setAdminFeedback({ action: "createEdition", message: `Create edition failed: ${nextError}`, kind: "error" });
+    } finally {
+      setIsLoadingAdmin(false);
+      setActiveAdminAction(null);
+    }
+  };
+
+  const importRiders = async () => {
+    const editionId = parseAdminEditionId("riderImport");
+    if (editionId === null) return;
+    if (adminRiderFile === null) {
+      setAdminFeedback({ action: "riderImport", message: "Choose an Excel workbook first.", kind: "error" });
+      return;
+    }
+    setIsLoadingAdmin(true);
+    setActiveAdminAction("riderImport");
+    setAdminFeedback(null);
+    try {
+      const result = await apiClient.importRiders(editionId, adminRiderFile);
+      if (result.status === "REJECTED") {
+        setAdminFeedback({ action: "riderImport", message: `Import rejected: ${(result.errors ?? []).join(" ")}`, kind: "error" });
+      } else {
+        setAdminFeedback({ action: "riderImport", message: `Imported ${result.rowsProcessed} riders.`, kind: "info" });
+        try {
+          setRiders((await apiClient.listRiders(editionId)).riders);
+        } catch {
+          setAdminFeedback({ action: "riderImport", message: `Imported ${result.rowsProcessed} riders, but the list could not be refreshed.`, kind: "error" });
+        }
+      }
+    } catch (error) {
+      setAdminFeedback({ action: "riderImport", message: `Rider import failed: ${error instanceof Error ? error.message : "Unknown error"}`, kind: "error" });
     } finally {
       setIsLoadingAdmin(false);
       setActiveAdminAction(null);
@@ -1438,6 +1567,26 @@ export default function App() {
           </div>
 
           <div className="toolbar">
+            <label className="rider-filter">
+              <span>Browse edition</span>
+              <select
+                value={browsedEditionId ?? "current"}
+                disabled={isLoading || isLoadingDetail || isLoadingRiderPreview || isLoadingAdmin || isSavingEntry || isSavingPredictions || isLoadingPublishedResults}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  void loadCurrentEditionData(activeView, value === "current" ? null : Number(value));
+                }}
+              >
+                <option value="current">Current active edition</option>
+                {editions.map((edition) => (
+                  <option value={edition.editionId} key={edition.editionId}>
+                    {edition.year} — {edition.isActive ? "Active" : "Historical (read-only)"}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button type="button" className="toolbar__button toolbar__button--secondary"
+              onClick={() => { void refreshEditionList(); }}>Refresh editions</button>
             <button
               type="button"
               className="toolbar__button"
@@ -1489,7 +1638,7 @@ export default function App() {
 
         <div className="status-card" aria-live="polite">
           <div>
-            <p className="status-card__label">Current edition</p>
+            <p className="status-card__label">Viewed edition {adminContext !== null ? (adminContext.isActive ? "(active)" : "(historical, read-only)") : ""}</p>
             <p className="status-card__value">{editionLabel}</p>
           </div>
           <div>
@@ -1902,6 +2051,10 @@ export default function App() {
             </div>
           </div>
 
+          {!adminContext.isActive && <p className="message message--info">Historical edition: entries and predictions are read-only.</p>}
+          {adminContext.isActive && adminContext.entryDeadline === null && <p className="message message--info">Entry is unavailable until the deadline is configured.</p>}
+          {adminContext.isActive ? <fieldset disabled={adminContext.entryDeadline === null || new Date(adminContext.entryDeadline).getTime() <= Date.now()}>
+
           <div className="entry-form-grid">
             <label className="rider-filter">
               <span>Name</span>
@@ -2219,6 +2372,18 @@ export default function App() {
             </div>,
             document.body
           )}
+          </fieldset> : <div className="list-card">
+            <h3>Saved entry</h3>
+            {playerEntry === null ? <p>No saved entry found.</p> : <>
+              <p>{playerEntry.status}: {playerEntry.teamName}</p>
+              <p>Riders: {playerEntry.riderIds.map(riderName).join(", ")}</p>
+              <p>Predicted finishers: {playerEntry.finisherCountPrediction ?? "Not provided"}</p>
+            </>}
+            <h3>Saved predictions</h3>
+            {PREDICTION_CLASSIFICATIONS.map(({ type, label }) => <p key={type}>
+              {label}: {predictionSlots[type].filter((id): id is number => id !== null).map(riderName).join(", ") || "None"}
+            </p>)}
+          </div>}
         </section>
       )}
 
@@ -2236,7 +2401,7 @@ export default function App() {
             <div className="panel__header" style={{ marginBottom: 0 }}>
               <div>
                 <h3 id={getAdminSectionHeadingId("context")}>Current admin context</h3>
-                <p className="panel__subtitle">Read-only snapshot of the active edition configuration.</p>
+                <p className="panel__subtitle">Settings for the viewed edition. Historical editions are read-only.</p>
               </div>
               <button
                 type="button"
@@ -2255,7 +2420,7 @@ export default function App() {
                 <div>
                   <dt>Edition</dt>
                   <dd>
-                    #{adminContext.editionId} ({adminContext.year})
+                    {adminContext.year} ({adminContext.isActive ? "active" : "historical, read-only"})
                   </dd>
                 </div>
                 <div>
@@ -2289,6 +2454,7 @@ export default function App() {
           <div className="admin-grid">
             <section className="list-card admin-card" aria-labelledby={getAdminSectionHeadingId("createEdition")}>
               <h3 id={getAdminSectionHeadingId("createEdition")}>Create edition</h3>
+              <p>A later year can be created after the active edition's latest stage 21 result has been calculated and published.</p>
               <div className="admin-form-grid">
                 <label className="rider-filter">
                   <span>Edition year</span>
@@ -2305,7 +2471,7 @@ export default function App() {
                 <button
                   type="button"
                   className="small-button"
-                  disabled={isLoadingAdmin}
+                  disabled={isLoadingAdmin || isLoading || isLoadingPublishedResults}
                   aria-describedby={getAdminFeedbackDescribedBy("createEdition")}
                   onClick={() => {
                     void createEdition();
@@ -2317,40 +2483,21 @@ export default function App() {
               </div>
             </section>
 
-            <section className="list-card admin-card" aria-labelledby={getAdminSectionHeadingId("targetEdition")}>
-              <div className="admin-card__header">
-                <h3 id={getAdminSectionHeadingId("targetEdition")}>Target edition</h3>
-                <div className="admin-card__actions">
-                  {isTargetEditionDirty && <span className="active-chip">Changed</span>}
-                  {isTargetEditionDirty && (
-                    <button
-                      type="button"
-                      className="small-button"
-                      onClick={() => {
-                        setAdminEditionIdInput(adminContextEditionId);
-                      }}
-                    >
-                      Reset target edition
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="admin-form-grid">
-                <label className="rider-filter">
-                  <span>Edition id</span>
-                  <input
-                    type="number"
-                    min={1}
-                    step={1}
-                    value={adminEditionIdInput}
-                    onChange={(event) => {
-                      setAdminEditionIdInput(event.target.value);
-                    }}
-                  />
-                </label>
-              </div>
+            {adminContext?.isActive && <>
+            <section className="list-card admin-card" aria-labelledby="admin-section-rider-import">
+              <h3 id="admin-section-rider-import">Import riders</h3>
+              <p>Upload an .xlsx file with columns gameRiderNumber, name, value, nationality in that order. The first row must contain these column names.</p>
+              <label className="rider-filter">
+                <span>Rider workbook</span>
+                <input type="file" accept=".xlsx" disabled={isLoadingAdmin}
+                  onChange={(event) => setAdminRiderFile(event.target.files?.[0] ?? null)} />
+              </label>
+              <button type="button" className="small-button" disabled={isLoadingAdmin || adminRiderFile === null}
+                onClick={() => { void importRiders(); }}>
+                {activeAdminAction === "riderImport" ? "Importing..." : "Import riders"}
+              </button>
+              {renderAdminFeedback("riderImport")}
             </section>
-
             <section className="list-card admin-card" aria-labelledby={getAdminSectionHeadingId("entryDeadline")}>
               <div className="admin-card__header">
                 <h3 id={getAdminSectionHeadingId("entryDeadline")}>Entry deadline</h3>
@@ -2550,11 +2697,12 @@ export default function App() {
                 {renderAdminFeedback("doublePointsStages")}
               </div>
             </section>
+            </>}
           </div>
         </section>
       )}
 
-      {activeView === VIEW_ADMIN && activeEditionId !== null && adminContext !== null && (
+      {activeView === VIEW_ADMIN && activeEditionId !== null && adminContext?.isActive && (
         <StageResultAdmin
           editionId={activeEditionId}
           currentStage={adminContext.currentStage}
@@ -2567,6 +2715,31 @@ export default function App() {
             setEditionLabel(formatEditionLabel(adminContext.year, Math.min(21, stageNumber + 1)));
           }}
         />
+      )}
+
+      {activeEditionId !== null && adminContext !== null && (activeView === VIEW_STANDINGS || activeView === VIEW_RIDERS) && (
+        <section className="panel" aria-label="Published results">
+          <h2>Published results</h2>
+          <label>Stage number <input type="number" min={1} max={21} value={publishedStageNumber}
+            onChange={(event) => setPublishedStageNumber(event.target.value)} /></label>{" "}
+          <button type="button" className="small-button" disabled={isLoadingPublishedResults} onClick={() => { void loadPublishedStage(); }}>View stage result</button>{" "}
+          <button type="button" className="small-button" disabled={isLoadingPublishedResults} onClick={() => { void loadPublishedFinal(); }}>View final results</button>
+          {publishedResultsMessage !== "" && <p role="status">{publishedResultsMessage}</p>}
+          {publishedStage !== null && <div>
+            <h3>Stage {publishedStage.stageNumber}</h3>
+            <p>Finishers: {publishedStage.finishers.map((item) => `${item.place}: bib ${item.raceBibNumber}`).join(", ")}</p>
+            <p>Last five: {publishedStage.lastFive.map((item) => `${item.place}: bib ${item.raceBibNumber}`).join(", ")}</p>
+            <p>Jerseys: yellow {publishedStage.jerseyLeaders.yellow}, points {publishedStage.jerseyLeaders.points}, mountains {publishedStage.jerseyLeaders.mountains}, white {publishedStage.jerseyLeaders.white}</p>
+            <p>Most combative: {publishedStage.mostCombativeRaceBibNumber ?? "None"}; withdrawals: {publishedStage.withdrawals?.join(", ") || "None"}</p>
+          </div>}
+          {publishedFinal !== null && <div>
+            <h3>Final classifications</h3>
+            <p>General: {publishedFinal.generalTop5RiderIds.map(riderName).join(", ")}</p>
+            <p>Points: {publishedFinal.pointsTop5RiderIds.map(riderName).join(", ")}</p>
+            <p>Mountains: {publishedFinal.mountainsTop5RiderIds.map(riderName).join(", ")}</p>
+            <p>Finishers: {publishedFinal.finisherCount}</p>
+          </div>}
+        </section>
       )}
 
       {activeView === VIEW_STANDINGS && selectedPlayerDetail !== null && (
@@ -2583,6 +2756,17 @@ export default function App() {
               <span className="score-chip">Stage history</span>
             </div>
           </div>
+
+          {publicSubmission !== null && <section className="list-card" aria-label="Accepted entry">
+            <h3>Accepted team and predictions</h3>
+            <p>Team: {publicSubmission.entry.teamName}</p>
+            <p>Riders: {publicSubmission.entry.riderIds.map(riderName).join(", ")}</p>
+            <p>Predicted finishers: {publicSubmission.entry.finisherCountPrediction ?? "Not provided"}</p>
+            {publicSubmission.predictions.predictions.map((prediction) => (
+              <p key={prediction.classification}>{prediction.classification}: {prediction.riderIds.map(riderName).join(", ")}</p>
+            ))}
+          </section>}
+          {publicSubmissionMessage !== "" && <p>{publicSubmissionMessage}</p>}
 
           {detailStageFilterOptions.length > 0 && (
             <div className="detail-toolbar">

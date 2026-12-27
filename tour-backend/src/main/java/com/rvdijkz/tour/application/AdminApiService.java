@@ -1,7 +1,6 @@
 package com.rvdijkz.tour.application;
 
 import com.rvdijkz.tour.api.error.ApiException;
-import com.rvdijkz.tour.api.model.ClearedDataSummary;
 import com.rvdijkz.tour.api.model.CreateEditionRequest;
 import com.rvdijkz.tour.api.model.CreateEditionResponse;
 import com.rvdijkz.tour.api.model.CreatePlayerRequest;
@@ -10,7 +9,6 @@ import com.rvdijkz.tour.api.model.BibPlacement;
 import com.rvdijkz.tour.api.model.DeadlineConfigurationResponse;
 import com.rvdijkz.tour.api.model.DoublePointsStagesConfigurationResponse;
 import com.rvdijkz.tour.api.model.FinalResultsResponse;
-import com.rvdijkz.tour.api.model.ImportStatus;
 import com.rvdijkz.tour.api.model.PlayerAdminResponse;
 import com.rvdijkz.tour.api.model.RequiredNationalityConfigurationResponse;
 import com.rvdijkz.tour.api.model.ReserveBudgetConfigurationResponse;
@@ -20,7 +18,6 @@ import com.rvdijkz.tour.api.model.RiderImportResponse;
 import com.rvdijkz.tour.api.model.SaveFinalResultsRequest;
 import com.rvdijkz.tour.api.model.SaveStageResultRequest;
 import com.rvdijkz.tour.api.model.StageCalculationResponse;
-import com.rvdijkz.tour.api.model.StageResultResponse;
 import com.rvdijkz.tour.api.model.UpdateDeadlineRequest;
 import com.rvdijkz.tour.api.model.UpdateDoublePointsStagesRequest;
 import com.rvdijkz.tour.api.model.UpdateRequiredNationalityRequest;
@@ -38,12 +35,9 @@ import com.rvdijkz.tour.persistence.repository.EditionRepository;
 import com.rvdijkz.tour.persistence.repository.FinalResultRepository;
 import com.rvdijkz.tour.persistence.repository.PlayerAccountRepository;
 import com.rvdijkz.tour.persistence.repository.PlayerEntryVersionRepository;
-import com.rvdijkz.tour.persistence.repository.PlayerPredictionVersionRepository;
 import com.rvdijkz.tour.persistence.repository.PendingStageResultRepository;
 import com.rvdijkz.tour.persistence.repository.RiderRepository;
-import com.rvdijkz.tour.persistence.repository.StageHistoryRepository;
 import com.rvdijkz.tour.persistence.repository.StageResultRepository;
-import com.rvdijkz.tour.persistence.repository.StandingRepository;
 import com.rvdijkz.tour.persistence.value.PlacedBibData;
 import jakarta.persistence.EntityManager;
 import java.security.SecureRandom;
@@ -60,7 +54,6 @@ import org.springframework.web.multipart.MultipartFile;
 @Service
 public class AdminApiService {
 
-    private static final long ACTIVE_EDITION_ID = 1L;
     private static final String DEFAULT_REQUIRED_NATIONALITY = "FRA";
     private static final int DEFAULT_RESERVE_BUDGET = 20;
     private static final int FINAL_STAGE_NUMBER = 21;
@@ -72,15 +65,14 @@ public class AdminApiService {
     private final PlayerAccountRepository playerAccountRepository;
     private final RiderRepository riderRepository;
     private final PlayerEntryVersionRepository playerEntryVersionRepository;
-    private final PlayerPredictionVersionRepository playerPredictionVersionRepository;
     private final DoublePointsStageRepository doublePointsStageRepository;
     private final StageResultRepository stageResultRepository;
     private final PendingStageResultRepository pendingStageResultRepository;
     private final FinalResultRepository finalResultRepository;
-    private final StandingRepository standingRepository;
-    private final StageHistoryRepository stageHistoryRepository;
     private final StandingsCalculationService standingsCalculationService;
     private final EntityManager entityManager;
+    private final EditionLifecycle editionLifecycle;
+    private final RiderImportService riderImportService;
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -89,34 +81,47 @@ public class AdminApiService {
         PlayerAccountRepository playerAccountRepository,
         RiderRepository riderRepository,
         PlayerEntryVersionRepository playerEntryVersionRepository,
-        PlayerPredictionVersionRepository playerPredictionVersionRepository,
         DoublePointsStageRepository doublePointsStageRepository,
         StageResultRepository stageResultRepository,
         PendingStageResultRepository pendingStageResultRepository,
         FinalResultRepository finalResultRepository,
-        StandingRepository standingRepository,
-        StageHistoryRepository stageHistoryRepository,
         StandingsCalculationService standingsCalculationService,
-        EntityManager entityManager
+        EntityManager entityManager,
+        EditionLifecycle editionLifecycle,
+        RiderImportService riderImportService
     ) {
         this.editionRepository = editionRepository;
         this.playerAccountRepository = playerAccountRepository;
         this.riderRepository = riderRepository;
         this.playerEntryVersionRepository = playerEntryVersionRepository;
-        this.playerPredictionVersionRepository = playerPredictionVersionRepository;
         this.doublePointsStageRepository = doublePointsStageRepository;
         this.stageResultRepository = stageResultRepository;
         this.pendingStageResultRepository = pendingStageResultRepository;
         this.finalResultRepository = finalResultRepository;
-        this.standingRepository = standingRepository;
-        this.stageHistoryRepository = stageHistoryRepository;
         this.standingsCalculationService = standingsCalculationService;
         this.entityManager = entityManager;
+        this.editionLifecycle = editionLifecycle;
+        this.riderImportService = riderImportService;
     }
 
     @Transactional
     public CreateEditionResponse createEdition(CreateEditionRequest request) {
+        editionLifecycle.lock();
         Optional<EditionEntity> currentEdition = editionRepository.findTopByOrderByYearDescIdDesc();
+        if (currentEdition.isPresent()) {
+            EditionEntity previous = currentEdition.get();
+            if (editionRepository.existsByYear(request.getYear())) {
+                throw ApiException.conflict("DUPLICATE_EDITION_YEAR", "An edition for this year already exists.");
+            }
+            if (request.getYear() < previous.getYear()) {
+                throw ApiException.conflict("NON_LATER_EDITION_YEAR", "The new year must be later than all existing editions.");
+            }
+            boolean published = stageResultRepository.findByEditionIdAndStageNumber(previous.getId(), FINAL_STAGE_NUMBER)
+                .filter(result -> Boolean.TRUE.equals(result.getPublished()) && result.getCalculatedAt() != null).isPresent();
+            if (!published || pendingStageResultRepository.findByEditionIdAndStageNumber(previous.getId(), FINAL_STAGE_NUMBER).isPresent()) {
+                throw ApiException.conflict("EDITION_NOT_FINISHED", "The latest stage 21 input must be calculated and published.");
+            }
+        }
         int retainedReserveBudget = currentEdition.map(EditionEntity::getReserveBudget).orElse(DEFAULT_RESERVE_BUDGET);
         String retainedRequiredNationality = currentEdition.map(EditionEntity::getRequiredNationality).orElse(DEFAULT_REQUIRED_NATIONALITY);
         List<Integer> retainedDoublePointsStages = currentEdition
@@ -126,23 +131,10 @@ public class AdminApiService {
                 .toList())
             .orElse(List.of());
 
-        finalResultRepository.deleteAllInBatch();
-        pendingStageResultRepository.deleteAllInBatch();
-        stageResultRepository.deleteAllInBatch();
-        standingRepository.deleteAllInBatch();
-        stageHistoryRepository.deleteAllInBatch();
-        playerPredictionVersionRepository.deleteAllInBatch();
-        playerEntryVersionRepository.deleteAllInBatch();
-        riderRepository.deleteAllInBatch();
-        doublePointsStageRepository.deleteAllInBatch();
-        editionRepository.deleteAllInBatch();
-        // Bulk deletes do not remove the deleted entities from the persistence context.
-        entityManager.clear();
-
         EditionEntity edition = new EditionEntity();
-        edition.setId(ACTIVE_EDITION_ID);
+        edition.setId(editionLifecycle.nextId());
         edition.setYear(request.getYear());
-        edition.setEntryDeadline(OffsetDateTime.now());
+        edition.setEntryDeadline(null);
         edition.setReserveBudget(retainedReserveBudget);
         edition.setRequiredNationality(retainedRequiredNationality);
         edition.setCurrentStage(1);
@@ -155,8 +147,7 @@ public class AdminApiService {
         return new CreateEditionResponse(
             edition.getId(),
             edition.getYear(),
-            OffsetDateTime.now(),
-            new ClearedDataSummary(true, true, true, true)
+            OffsetDateTime.now()
         );
     }
 
@@ -191,27 +182,31 @@ public class AdminApiService {
         return new ResetPasswordResponse(playerId, temporaryPassword, passwordExpiresAt);
     }
 
+    @Transactional
     public RiderImportResponse importRiders(long editionId, MultipartFile file) {
-        requireKnownEdition(editionId);
+        editionLifecycle.requireActive(editionId);
         if (playerEntryVersionRepository.existsByIdEditionId(editionId)) {
             throw ApiException.conflict(
                 "RIDER_IMPORT_LOCKED",
                 "Rider import is blocked because at least one player has already saved a team."
             );
         }
+        if (stageResultRepository.existsByEditionId(editionId) || pendingStageResultRepository.existsByEditionId(editionId)) {
+            throw ApiException.conflict("RIDER_IMPORT_LOCKED", "Rider import is blocked after stage input has been saved.");
+        }
         if (file == null || file.isEmpty()) {
             throw ApiException.badRequest("RIDER_IMPORT_EMPTY", "The rider import file is required.");
         }
-        return new RiderImportResponse(ImportStatus.ACCEPTED, 0);
+        return riderImportService.importWorkbook(editionId, file);
     }
 
     @Transactional
     public DeadlineConfigurationResponse updateEditionDeadline(long editionId, UpdateDeadlineRequest request) {
-        EditionEntity edition = requireKnownEdition(editionId);
+        EditionEntity edition = editionLifecycle.requireActive(editionId);
         OffsetDateTime now = OffsetDateTime.now();
         boolean hasSavedStageResult = stageResultRepository.existsByEditionId(editionId)
             || pendingStageResultRepository.existsByEditionId(editionId);
-        boolean reopeningRequested = !now.isBefore(edition.getEntryDeadline()) && request.getEntryDeadline().isAfter(now);
+        boolean reopeningRequested = edition.getEntryDeadline() != null && !now.isBefore(edition.getEntryDeadline()) && request.getEntryDeadline().isAfter(now);
         if (hasSavedStageResult && reopeningRequested) {
             throw ApiException.conflict(
                 "ENTRY_REOPEN_LOCKED",
@@ -219,6 +214,9 @@ public class AdminApiService {
             );
         }
 
+        if (edition.getEntryDeadline() != null && !now.isBefore(edition.getEntryDeadline())) {
+            edition.setDeadlinePreviouslyReached(true);
+        }
         edition.setEntryDeadline(request.getEntryDeadline());
         editionRepository.save(edition);
         return new DeadlineConfigurationResponse(editionId, edition.getEntryDeadline(), !hasSavedStageResult);
@@ -226,7 +224,7 @@ public class AdminApiService {
 
     @Transactional
     public ReserveBudgetConfigurationResponse updateReserveBudget(long editionId, UpdateReserveBudgetRequest request) {
-        EditionEntity edition = requireKnownEdition(editionId);
+        EditionEntity edition = editionLifecycle.requireActive(editionId);
         requireUnlockedBySavedTeams(editionId, "RESERVE_BUDGET_LOCKED", "Reserve budget is locked after the first team draft has been saved.");
         edition.setReserveBudget(request.getReserveBudget());
         editionRepository.save(edition);
@@ -238,7 +236,7 @@ public class AdminApiService {
         long editionId,
         UpdateRequiredNationalityRequest request
     ) {
-        EditionEntity edition = requireKnownEdition(editionId);
+        EditionEntity edition = editionLifecycle.requireActive(editionId);
         requireUnlockedBySavedTeams(
             editionId,
             "REQUIRED_NATIONALITY_LOCKED",
@@ -254,8 +252,9 @@ public class AdminApiService {
         long editionId,
         UpdateDoublePointsStagesRequest request
     ) {
-        EditionEntity edition = requireKnownEdition(editionId);
-        if (!OffsetDateTime.now().isBefore(edition.getEntryDeadline())) {
+        EditionEntity edition = editionLifecycle.requireActive(editionId);
+        if (edition.isDeadlinePreviouslyReached()
+            || (edition.getEntryDeadline() != null && !OffsetDateTime.now().isBefore(edition.getEntryDeadline()))) {
             throw ApiException.forbidden(
                 "DOUBLE_POINTS_LOCKED",
                 "Double-points stage configuration is locked after the entry deadline."
@@ -286,7 +285,7 @@ public class AdminApiService {
 
     @Transactional
     public AdminStageResultResponse saveStageResult(long editionId, int stageNumber, SaveStageResultRequest request) {
-        EditionEntity edition = requireKnownEdition(editionId);
+        EditionEntity edition = editionLifecycle.requireActive(editionId);
         validateStageSequenceForSave(edition, stageNumber);
         if (stageResultRepository.findByEditionIdAndStageNumber(editionId, stageNumber)
             .filter(result -> Boolean.TRUE.equals(result.getPublished())).isPresent()) {
@@ -301,7 +300,7 @@ public class AdminApiService {
 
     @Transactional
     public AdminStageResultResponse correctStageResult(long editionId, int stageNumber, SaveStageResultRequest request) {
-        requireKnownEdition(editionId);
+        editionLifecycle.requireActive(editionId);
         if (getLatestSavedStageNumber(editionId) != stageNumber) {
             throw ApiException.forbidden("STAGE_CORRECTION_FORBIDDEN", "Only the latest saved stage can be corrected.");
         }
@@ -319,7 +318,7 @@ public class AdminApiService {
 
     @Transactional
     public FinalResultsResponse saveFinalResults(long editionId, SaveFinalResultsRequest request) {
-        requireKnownEdition(editionId);
+        editionLifecycle.requireActive(editionId);
         validateFinalResultsAllowed(editionId);
         validateFinalResultsRequest(editionId, request);
 
@@ -335,7 +334,7 @@ public class AdminApiService {
 
     @Transactional
     public FinalResultsResponse correctFinalResults(long editionId, SaveFinalResultsRequest request) {
-        requireKnownEdition(editionId);
+        editionLifecycle.requireActive(editionId);
         validateFinalResultsAllowed(editionId);
         validateFinalResultsRequest(editionId, request);
 

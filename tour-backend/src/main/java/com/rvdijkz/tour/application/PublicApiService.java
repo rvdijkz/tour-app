@@ -2,6 +2,16 @@ package com.rvdijkz.tour.application;
 
 import com.rvdijkz.tour.api.error.ApiException;
 import com.rvdijkz.tour.api.model.EditionSummary;
+import com.rvdijkz.tour.api.model.EditionListResponse;
+import com.rvdijkz.tour.api.model.BibPlacement;
+import com.rvdijkz.tour.api.model.ClassificationPrediction;
+import com.rvdijkz.tour.api.model.ClassificationType;
+import com.rvdijkz.tour.api.model.EntryResponse;
+import com.rvdijkz.tour.api.model.JerseyLeaders;
+import com.rvdijkz.tour.api.model.PredictionsResponse;
+import com.rvdijkz.tour.api.model.PublishedFinalResults;
+import com.rvdijkz.tour.api.model.PublishedStageResult;
+import com.rvdijkz.tour.api.model.SubmittedEntryResponse;
 import com.rvdijkz.tour.api.model.PlayerStandingDetail;
 import com.rvdijkz.tour.api.model.RiderStageScore;
 import com.rvdijkz.tour.api.model.RiderListResponse;
@@ -14,11 +24,14 @@ import com.rvdijkz.tour.api.model.StandingRow;
 import com.rvdijkz.tour.api.model.StandingsResponse;
 import com.rvdijkz.tour.persistence.entity.EditionEntity;
 import com.rvdijkz.tour.persistence.entity.PlayerEntryVersionEntity;
+import com.rvdijkz.tour.persistence.entity.PlayerPredictionVersionEntity;
 import com.rvdijkz.tour.persistence.entity.RiderEntity;
 import com.rvdijkz.tour.persistence.entity.StageHistoryEntity;
 import com.rvdijkz.tour.persistence.entity.StageResultEntity;
 import com.rvdijkz.tour.persistence.entity.StandingEntity;
 import com.rvdijkz.tour.persistence.repository.PlayerEntryVersionRepository;
+import com.rvdijkz.tour.persistence.repository.PlayerPredictionVersionRepository;
+import com.rvdijkz.tour.persistence.repository.FinalResultRepository;
 import com.rvdijkz.tour.persistence.repository.DoublePointsStageRepository;
 import com.rvdijkz.tour.persistence.repository.EditionRepository;
 import com.rvdijkz.tour.persistence.repository.RiderRepository;
@@ -27,11 +40,15 @@ import com.rvdijkz.tour.persistence.repository.StageResultRepository;
 import com.rvdijkz.tour.persistence.repository.StandingRepository;
 import com.rvdijkz.tour.api.model.EntryStatus;
 import java.util.ArrayList;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Set;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
+@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 public class PublicApiService {
 
     private final EditionRepository editionRepository;
@@ -43,6 +60,8 @@ public class PublicApiService {
     private final PlayerEntryVersionRepository playerEntryVersionRepository;
     private final StageLineupResolver stageLineupResolver;
     private final StageScoringService stageScoringService;
+    private final PlayerPredictionVersionRepository predictionRepository;
+    private final FinalResultRepository finalResultRepository;
 
     public PublicApiService(
         EditionRepository editionRepository,
@@ -53,7 +72,9 @@ public class PublicApiService {
         StageResultRepository stageResultRepository,
         PlayerEntryVersionRepository playerEntryVersionRepository,
         StageLineupResolver stageLineupResolver,
-        StageScoringService stageScoringService
+        StageScoringService stageScoringService,
+        PlayerPredictionVersionRepository predictionRepository,
+        FinalResultRepository finalResultRepository
     ) {
         this.editionRepository = editionRepository;
         this.doublePointsStageRepository = doublePointsStageRepository;
@@ -64,12 +85,69 @@ public class PublicApiService {
         this.playerEntryVersionRepository = playerEntryVersionRepository;
         this.stageLineupResolver = stageLineupResolver;
         this.stageScoringService = stageScoringService;
+        this.predictionRepository = predictionRepository;
+        this.finalResultRepository = finalResultRepository;
     }
 
     public EditionSummary getCurrentEdition() {
         EditionEntity edition = editionRepository.findTopByOrderByYearDescIdDesc()
             .orElseThrow(() -> ApiException.notFound("EDITION_NOT_FOUND", "Requested edition was not found."));
         return toEditionSummary(edition);
+    }
+
+    public EditionListResponse listEditions() {
+        List<EditionEntity> editions = editionRepository.findAll().stream()
+            .sorted(java.util.Comparator.comparing(EditionEntity::getYear).reversed())
+            .toList();
+        if (editions.isEmpty()) return new EditionListResponse(List.of());
+        long activeId = editions.getFirst().getId();
+        return new EditionListResponse(editions.stream().map(edition -> toEditionSummary(edition, activeId)).toList());
+    }
+
+    public EditionSummary getEditionSummary(long editionId) {
+        return toEditionSummary(getEdition(editionId));
+    }
+
+    public SubmittedEntryResponse getSubmittedEntry(long editionId, long playerId) {
+        EditionEntity edition = getEdition(editionId);
+        if (!isEntryPublic(edition)) {
+            throw ApiException.forbidden("ENTRY_NOT_PUBLIC", "Submitted entries are not yet public.");
+        }
+        PlayerEntryVersionEntity entry = playerEntryVersionRepository
+            .findByIdEditionIdAndIdPlayerIdAndIdStatus(editionId, playerId, EntryStatus.SUBMITTED)
+            .orElseThrow(() -> ApiException.notFound("ENTRY_NOT_FOUND", "Submitted entry was not found."));
+        PlayerPredictionVersionEntity predictions = predictionRepository
+            .findByIdEditionIdAndIdPlayerIdAndIdStatus(editionId, playerId, EntryStatus.SUBMITTED)
+            .orElseThrow(() -> ApiException.notFound("PREDICTIONS_NOT_FOUND", "Submitted predictions were not found."));
+        EntryResponse entryResponse = new EntryResponse(editionId, playerId, EntryStatus.SUBMITTED, entry.getTeamName(), entry.getRiderIds())
+            .finisherCountPrediction(entry.getFinisherCountPrediction()).submittedAt(entry.getSubmittedAt());
+        PredictionsResponse predictionsResponse = new PredictionsResponse(editionId, playerId, List.of(
+            new ClassificationPrediction(ClassificationType.GENERAL, predictions.getGeneralRiderIds()),
+            new ClassificationPrediction(ClassificationType.POINTS, predictions.getPointsRiderIds()),
+            new ClassificationPrediction(ClassificationType.MOUNTAINS, predictions.getMountainsRiderIds())
+        ));
+        return new SubmittedEntryResponse(entryResponse, predictionsResponse);
+    }
+
+    public PublishedStageResult getPublishedStageResult(long editionId, int stageNumber) {
+        getEdition(editionId);
+        StageResultEntity result = stageResultRepository.findByEditionIdAndStageNumber(editionId, stageNumber)
+            .filter(stage -> Boolean.TRUE.equals(stage.getPublished()))
+            .orElseThrow(() -> ApiException.notFound("STAGE_NOT_FOUND", "Published stage result was not found."));
+        return new PublishedStageResult(
+            result.getFinishers().stream().map(item -> new BibPlacement(item.place(), item.raceBibNumber())).toList(),
+            result.getLastFive().stream().map(item -> new BibPlacement(item.place(), item.raceBibNumber())).toList(),
+            new JerseyLeaders(result.getYellowRaceBib(), result.getPointsRaceBib(), result.getMountainsRaceBib(), result.getWhiteRaceBib()),
+            editionId, stageNumber
+        ).mostCombativeRaceBibNumber(result.getMostCombativeRaceBib()).withdrawals(result.getWithdrawals());
+    }
+
+    public PublishedFinalResults getPublishedFinalResults(long editionId) {
+        getEdition(editionId);
+        var result = finalResultRepository.findById(editionId).filter(item -> Boolean.TRUE.equals(item.getPublished()))
+            .orElseThrow(() -> ApiException.notFound("FINAL_RESULTS_NOT_FOUND", "Published final results were not found."));
+        return new PublishedFinalResults(result.getGeneralTop5RiderIds(), result.getPointsTop5RiderIds(),
+            result.getMountainsTop5RiderIds(), result.getFinisherCount(), editionId);
     }
 
     public RiderListResponse listRiders(long editionId) {
@@ -104,6 +182,10 @@ public class PublicApiService {
         StandingRow playerStanding = standingRepository.findByEditionIdAndStageAndPlayerId(editionId, stage, playerId)
             .map(this::toStandingRow)
             .orElseThrow(() -> ApiException.notFound("PLAYER_NOT_FOUND", "Requested player was not found for this edition."));
+
+        if (!isEntryPublic(edition)) {
+            return new PlayerStandingDetail(editionId, stage, playerStanding, List.of());
+        }
 
         PlayerEntryVersionEntity entry = playerEntryVersionRepository
             .findByIdEditionIdAndIdPlayerIdAndIdStatus(editionId, playerId, EntryStatus.SUBMITTED)
@@ -228,7 +310,17 @@ public class PublicApiService {
             .orElseThrow(() -> ApiException.notFound("EDITION_NOT_FOUND", "Requested edition was not found."));
     }
 
+    private boolean isEntryPublic(EditionEntity edition) {
+        return edition.isDeadlinePreviouslyReached()
+            || (edition.getEntryDeadline() != null && !OffsetDateTime.now().isBefore(edition.getEntryDeadline()));
+    }
+
     private EditionSummary toEditionSummary(EditionEntity entity) {
+        long activeId = editionRepository.findTopByOrderByYearDescIdDesc().orElseThrow().getId();
+        return toEditionSummary(entity, activeId);
+    }
+
+    private EditionSummary toEditionSummary(EditionEntity entity, long activeId) {
         List<Integer> doublePointsStages = doublePointsStageRepository.findByIdEditionIdOrderByIdStageNumberAsc(entity.getId())
             .stream()
             .map(dp -> dp.getId().getStageNumber())
@@ -237,11 +329,13 @@ public class PublicApiService {
         return new EditionSummary(
             entity.getId(),
             entity.getYear(),
+            entity.getId().equals(activeId),
             entity.getEntryDeadline(),
             entity.getReserveBudget(),
             entity.getRequiredNationality(),
-            entity.getCurrentStage()
-        ).doublePointsStages(doublePointsStages);
+            entity.getCurrentStage(),
+            doublePointsStages
+        );
     }
 
     private StandingRow toStandingRow(StandingEntity entity) {

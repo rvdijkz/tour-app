@@ -13,11 +13,14 @@ public class EditionEntity {
     @Id
     private Long id;
 
-    @Column(name = "edition_year", nullable = false)
+    @Column(name = "edition_year", nullable = false, unique = true)
     private Integer year;
 
-    @Column(name = "entry_deadline", nullable = false)
+    @Column(name = "entry_deadline")
     private OffsetDateTime entryDeadline;
+
+    @Column(name = "deadline_previously_reached", nullable = false)
+    private boolean deadlinePreviouslyReached;
 
     @Column(name = "reserve_budget", nullable = false)
     private Integer reserveBudget;
@@ -50,6 +53,14 @@ public class EditionEntity {
 
     public void setEntryDeadline(OffsetDateTime entryDeadline) {
         this.entryDeadline = entryDeadline;
+    }
+
+    public boolean isDeadlinePreviouslyReached() {
+        return deadlinePreviouslyReached;
+    }
+
+    public void setDeadlinePreviouslyReached(boolean deadlinePreviouslyReached) {
+        this.deadlinePreviouslyReached = deadlinePreviouslyReached;
     }
 
     public Integer getReserveBudget() {

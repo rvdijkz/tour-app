@@ -65,5 +65,19 @@ describe("FetchHttpClient", () => {
     );
     vi.unstubAllGlobals();
   });
+
+  it("sends multipart data without overriding the browser content type", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new FetchHttpClient({ baseUrl: "http://localhost:8080", tokenProvider: new TokenProvider(() => "token") });
+    const body = new FormData();
+    body.append("file", new File(["data"], "riders.xlsx"));
+    await client.request("/import", { method: "POST", body });
+    const [, options] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(options.body).toBe(body);
+    expect((options.headers as Headers).get("Content-Type")).toBeNull();
+    expect((options.headers as Headers).get("Authorization")).toBe("Bearer token");
+    vi.unstubAllGlobals();
+  });
 });
 

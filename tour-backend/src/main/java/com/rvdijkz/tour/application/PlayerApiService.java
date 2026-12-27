@@ -40,19 +40,22 @@ public class PlayerApiService {
     private final PlayerEntryVersionRepository playerEntryVersionRepository;
     private final PlayerPredictionVersionRepository playerPredictionVersionRepository;
     private final CurrentPlayerProvider currentPlayerProvider;
+    private final EditionLifecycle editionLifecycle;
 
     public PlayerApiService(
         EditionRepository editionRepository,
         RiderRepository riderRepository,
         PlayerEntryVersionRepository playerEntryVersionRepository,
         PlayerPredictionVersionRepository playerPredictionVersionRepository,
-        CurrentPlayerProvider currentPlayerProvider
+        CurrentPlayerProvider currentPlayerProvider,
+        EditionLifecycle editionLifecycle
     ) {
         this.editionRepository = editionRepository;
         this.riderRepository = riderRepository;
         this.playerEntryVersionRepository = playerEntryVersionRepository;
         this.playerPredictionVersionRepository = playerPredictionVersionRepository;
         this.currentPlayerProvider = currentPlayerProvider;
+        this.editionLifecycle = editionLifecycle;
     }
 
     public EntryResponse getCurrentEntry(long editionId) {
@@ -92,7 +95,7 @@ public class PlayerApiService {
 
     @Transactional
     public EntryResponse saveEntryDraft(long editionId, SaveEntryDraftRequest request) {
-        EditionEntity edition = getEdition(editionId);
+        EditionEntity edition = editionLifecycle.requireActive(editionId);
         requireEntryWindowOpen(edition);
 
         PlayerAccountEntity currentPlayer = currentPlayerProvider.getCurrentPlayer();
@@ -118,7 +121,7 @@ public class PlayerApiService {
 
     @Transactional
     public EntryResponse submitEntry(long editionId) {
-        EditionEntity edition = getEdition(editionId);
+        EditionEntity edition = editionLifecycle.requireActive(editionId);
         requireEntryWindowOpen(edition);
 
         PlayerAccountEntity currentPlayer = currentPlayerProvider.getCurrentPlayer();
@@ -159,7 +162,7 @@ public class PlayerApiService {
 
     @Transactional
     public PredictionsResponse savePredictions(long editionId, SavePredictionsRequest request) {
-        EditionEntity edition = getEdition(editionId);
+        EditionEntity edition = editionLifecycle.requireActive(editionId);
         requireEntryWindowOpen(edition);
 
         PlayerAccountEntity currentPlayer = currentPlayerProvider.getCurrentPlayer();
@@ -202,7 +205,7 @@ public class PlayerApiService {
     }
 
     private void requireEntryWindowOpen(EditionEntity edition) {
-        if (!OffsetDateTime.now().isBefore(edition.getEntryDeadline())) {
+        if (edition.getEntryDeadline() == null || !OffsetDateTime.now().isBefore(edition.getEntryDeadline())) {
             throw ApiException.badRequest("ENTRY_CLOSED", "Entry changes are closed at or after the configured deadline.");
         }
     }

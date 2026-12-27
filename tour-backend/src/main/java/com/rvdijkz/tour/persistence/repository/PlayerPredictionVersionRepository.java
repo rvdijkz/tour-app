@@ -12,5 +12,7 @@ public interface PlayerPredictionVersionRepository extends JpaRepository<PlayerP
     Optional<PlayerPredictionVersionEntity> findByIdEditionIdAndIdPlayerIdAndIdStatus(Long editionId, Long playerId, EntryStatus status);
 
     List<PlayerPredictionVersionEntity> findByIdEditionIdAndIdStatus(Long editionId, EntryStatus status);
+
+    List<PlayerPredictionVersionEntity> findByIdEditionId(Long editionId);
 }
 

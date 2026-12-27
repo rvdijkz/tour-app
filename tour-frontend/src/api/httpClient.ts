@@ -42,10 +42,11 @@ export class FetchHttpClient implements HttpClient {
   async request<TResponse>(path: string, options: RequestOptions = {}): Promise<TResponse> {
     const token = this.tokenProvider.getToken();
     const headers = new Headers(options.headers ?? {});
+    const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
 
     headers.set("Accept", "application/json");
 
-    if (options.body !== undefined) {
+    if (options.body !== undefined && !isFormData) {
       headers.set("Content-Type", "application/json");
     }
 
@@ -56,7 +57,7 @@ export class FetchHttpClient implements HttpClient {
     const response = await fetch(`${this.baseUrl}${path}`, {
       method: options.method ?? "GET",
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body)
+      body: options.body === undefined ? undefined : isFormData ? options.body as FormData : JSON.stringify(options.body)
     });
 
     const responseBody: unknown = await response.json().catch(() => null);
