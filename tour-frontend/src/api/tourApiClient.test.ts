@@ -209,6 +209,28 @@ describe("TourApiClient", () => {
       body: { doublePointsStages: [5, 12] }
     });
   });
+
+  it("calls stage-result read, save, correction, and calculation endpoints", async () => {
+    const request = vi.fn().mockResolvedValue({});
+    const client = new TourApiClient({ request } as unknown as HttpClient);
+    const stageRequest = {
+      finishers: [{ place: 1, raceBibNumber: 11 }],
+      lastFive: [{ place: 21, raceBibNumber: 31 }],
+      jerseyLeaders: { yellow: 11, points: 12, mountains: 13, white: 14 },
+      withdrawals: []
+    };
+
+    await client.getAdminStageResult(7, 3);
+    await client.saveStageResult(7, 3, stageRequest);
+    await client.correctStageResult(7, 3, stageRequest);
+    await client.calculateStage(7, 3);
+
+    const resultsPath = "/admin/editions/7/stages/3/results";
+    expect(request).toHaveBeenNthCalledWith(1, resultsPath);
+    expect(request).toHaveBeenNthCalledWith(2, resultsPath, { method: "PUT", body: stageRequest });
+    expect(request).toHaveBeenNthCalledWith(3, resultsPath, { method: "PATCH", body: stageRequest });
+    expect(request).toHaveBeenNthCalledWith(4, "/admin/editions/7/stages/3/calculate", { method: "POST" });
+  });
 });
 
 

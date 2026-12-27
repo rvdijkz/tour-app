@@ -1,6 +1,7 @@
 import type {
   CreateEditionRequest,
   CreateEditionResponse,
+  AdminStageResultResponse,
   DeadlineConfigurationResponse,
   DoublePointsStagesConfigurationResponse,
   EntryResponse,
@@ -15,6 +16,8 @@ import type {
   RiderListResponse,
   SavePredictionsRequest,
   SaveEntryDraftRequest,
+  SaveStageResultRequest,
+  StageCalculationResponse,
   StandingsResponse,
   UpdateDeadlineRequest,
   UpdateDoublePointsStagesRequest,
@@ -134,6 +137,41 @@ export class TourApiClient {
       method: "PATCH",
       body: request
     });
+  }
+
+  getAdminStageResult(editionId: number, stageNumber: number): Promise<AdminStageResultResponse> {
+    return this.httpClient.request<AdminStageResultResponse>(
+      `/admin/editions/${editionId}/stages/${stageNumber}/results`
+    );
+  }
+
+  saveStageResult(
+    editionId: number,
+    stageNumber: number,
+    request: SaveStageResultRequest
+  ): Promise<AdminStageResultResponse> {
+    return this.httpClient.request<AdminStageResultResponse>(
+      `/admin/editions/${editionId}/stages/${stageNumber}/results`,
+      { method: "PUT", body: request }
+    );
+  }
+
+  correctStageResult(
+    editionId: number,
+    stageNumber: number,
+    request: SaveStageResultRequest
+  ): Promise<AdminStageResultResponse> {
+    return this.httpClient.request<AdminStageResultResponse>(
+      `/admin/editions/${editionId}/stages/${stageNumber}/results`,
+      { method: "PATCH", body: request }
+    );
+  }
+
+  calculateStage(editionId: number, stageNumber: number): Promise<StageCalculationResponse> {
+    return this.httpClient.request<StageCalculationResponse>(
+      `/admin/editions/${editionId}/stages/${stageNumber}/calculate`,
+      { method: "POST" }
+    );
   }
 }
 

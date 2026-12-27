@@ -45,6 +45,7 @@ import {
   saveDashboardState
 } from "./ui/dashboardStatePersistence";
 import { buildDashboardUrlSearch, loadDashboardUrlState } from "./ui/dashboardUrlState";
+import StageResultAdmin from "./ui/StageResultAdmin";
 import {
   filterRiders,
   formatRiderValue,
@@ -665,6 +666,8 @@ export default function App() {
         await loadCurrentPredictionsStatus(edition.editionId);
         await loadCurrentPlayerProfile();
       } else {
+        const riderResponse = await apiClient.listRiders(edition.editionId);
+        setRiders(riderResponse.riders);
         setEditionLabel(formatEditionLabel(edition.year, edition.currentStage));
         setAdminEditionIdInput(String(edition.editionId));
         setAdminEntryDeadline(toDateTimeLocalValue(edition.entryDeadline));
@@ -2549,6 +2552,21 @@ export default function App() {
             </section>
           </div>
         </section>
+      )}
+
+      {activeView === VIEW_ADMIN && activeEditionId !== null && adminContext !== null && (
+        <StageResultAdmin
+          editionId={activeEditionId}
+          currentStage={adminContext.currentStage}
+          riders={riders}
+          apiClient={apiClient}
+          onStagePublished={(stageNumber) => {
+            setAdminContext((previous) => previous === null
+              ? previous
+              : { ...previous, currentStage: Math.max(previous.currentStage, Math.min(21, stageNumber + 1)) });
+            setEditionLabel(formatEditionLabel(adminContext.year, Math.min(21, stageNumber + 1)));
+          }}
+        />
       )}
 
       {activeView === VIEW_STANDINGS && selectedPlayerDetail !== null && (

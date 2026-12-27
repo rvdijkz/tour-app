@@ -5,6 +5,8 @@ import com.rvdijkz.tour.api.model.ClearedDataSummary;
 import com.rvdijkz.tour.api.model.CreateEditionRequest;
 import com.rvdijkz.tour.api.model.CreateEditionResponse;
 import com.rvdijkz.tour.api.model.CreatePlayerRequest;
+import com.rvdijkz.tour.api.model.AdminStageResultResponse;
+import com.rvdijkz.tour.api.model.BibPlacement;
 import com.rvdijkz.tour.api.model.DeadlineConfigurationResponse;
 import com.rvdijkz.tour.api.model.DoublePointsStagesConfigurationResponse;
 import com.rvdijkz.tour.api.model.FinalResultsResponse;
@@ -28,6 +30,7 @@ import com.rvdijkz.tour.persistence.entity.DoublePointsStageId;
 import com.rvdijkz.tour.persistence.entity.EditionEntity;
 import com.rvdijkz.tour.persistence.entity.FinalResultEntity;
 import com.rvdijkz.tour.persistence.entity.PlayerAccountEntity;
+import com.rvdijkz.tour.persistence.entity.PendingStageResultEntity;
 import com.rvdijkz.tour.persistence.entity.RiderEntity;
 import com.rvdijkz.tour.persistence.entity.StageResultEntity;
 import com.rvdijkz.tour.persistence.repository.DoublePointsStageRepository;
@@ -36,11 +39,13 @@ import com.rvdijkz.tour.persistence.repository.FinalResultRepository;
 import com.rvdijkz.tour.persistence.repository.PlayerAccountRepository;
 import com.rvdijkz.tour.persistence.repository.PlayerEntryVersionRepository;
 import com.rvdijkz.tour.persistence.repository.PlayerPredictionVersionRepository;
+import com.rvdijkz.tour.persistence.repository.PendingStageResultRepository;
 import com.rvdijkz.tour.persistence.repository.RiderRepository;
 import com.rvdijkz.tour.persistence.repository.StageHistoryRepository;
 import com.rvdijkz.tour.persistence.repository.StageResultRepository;
 import com.rvdijkz.tour.persistence.repository.StandingRepository;
 import com.rvdijkz.tour.persistence.value.PlacedBibData;
+import jakarta.persistence.EntityManager;
 import java.security.SecureRandom;
 import java.time.OffsetDateTime;
 import java.util.HashSet;
@@ -70,10 +75,12 @@ public class AdminApiService {
     private final PlayerPredictionVersionRepository playerPredictionVersionRepository;
     private final DoublePointsStageRepository doublePointsStageRepository;
     private final StageResultRepository stageResultRepository;
+    private final PendingStageResultRepository pendingStageResultRepository;
     private final FinalResultRepository finalResultRepository;
     private final StandingRepository standingRepository;
     private final StageHistoryRepository stageHistoryRepository;
     private final StandingsCalculationService standingsCalculationService;
+    private final EntityManager entityManager;
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -85,10 +92,12 @@ public class AdminApiService {
         PlayerPredictionVersionRepository playerPredictionVersionRepository,
         DoublePointsStageRepository doublePointsStageRepository,
         StageResultRepository stageResultRepository,
+        PendingStageResultRepository pendingStageResultRepository,
         FinalResultRepository finalResultRepository,
         StandingRepository standingRepository,
         StageHistoryRepository stageHistoryRepository,
-        StandingsCalculationService standingsCalculationService
+        StandingsCalculationService standingsCalculationService,
+        EntityManager entityManager
     ) {
         this.editionRepository = editionRepository;
         this.playerAccountRepository = playerAccountRepository;
@@ -97,10 +106,12 @@ public class AdminApiService {
         this.playerPredictionVersionRepository = playerPredictionVersionRepository;
         this.doublePointsStageRepository = doublePointsStageRepository;
         this.stageResultRepository = stageResultRepository;
+        this.pendingStageResultRepository = pendingStageResultRepository;
         this.finalResultRepository = finalResultRepository;
         this.standingRepository = standingRepository;
         this.stageHistoryRepository = stageHistoryRepository;
         this.standingsCalculationService = standingsCalculationService;
+        this.entityManager = entityManager;
     }
 
     @Transactional
@@ -116,6 +127,7 @@ public class AdminApiService {
             .orElse(List.of());
 
         finalResultRepository.deleteAllInBatch();
+        pendingStageResultRepository.deleteAllInBatch();
         stageResultRepository.deleteAllInBatch();
         standingRepository.deleteAllInBatch();
         stageHistoryRepository.deleteAllInBatch();
@@ -124,6 +136,8 @@ public class AdminApiService {
         riderRepository.deleteAllInBatch();
         doublePointsStageRepository.deleteAllInBatch();
         editionRepository.deleteAllInBatch();
+        // Bulk deletes do not remove the deleted entities from the persistence context.
+        entityManager.clear();
 
         EditionEntity edition = new EditionEntity();
         edition.setId(ACTIVE_EDITION_ID);
@@ -132,10 +146,10 @@ public class AdminApiService {
         edition.setReserveBudget(retainedReserveBudget);
         edition.setRequiredNationality(retainedRequiredNationality);
         edition.setCurrentStage(1);
-        editionRepository.save(edition);
+        entityManager.persist(edition);
 
         for (Integer stageNumber : retainedDoublePointsStages) {
-            doublePointsStageRepository.save(createDoublePointsStage(edition.getId(), stageNumber));
+            entityManager.persist(createDoublePointsStage(edition.getId(), stageNumber));
         }
 
         return new CreateEditionResponse(
@@ -195,7 +209,8 @@ public class AdminApiService {
     public DeadlineConfigurationResponse updateEditionDeadline(long editionId, UpdateDeadlineRequest request) {
         EditionEntity edition = requireKnownEdition(editionId);
         OffsetDateTime now = OffsetDateTime.now();
-        boolean hasSavedStageResult = stageResultRepository.existsByEditionId(editionId);
+        boolean hasSavedStageResult = stageResultRepository.existsByEditionId(editionId)
+            || pendingStageResultRepository.existsByEditionId(editionId);
         boolean reopeningRequested = !now.isBefore(edition.getEntryDeadline()) && request.getEntryDeadline().isAfter(now);
         if (hasSavedStageResult && reopeningRequested) {
             throw ApiException.conflict(
@@ -258,41 +273,43 @@ public class AdminApiService {
         return new DoublePointsStagesConfigurationResponse(editionId, stageNumbers, false);
     }
 
+    @Transactional(readOnly = true)
+    public AdminStageResultResponse getAdminStageResult(long editionId, int stageNumber) {
+        requireKnownEdition(editionId);
+        return pendingStageResultRepository.findByEditionIdAndStageNumber(editionId, stageNumber)
+            .map(this::toAdminStageResultResponse)
+            .orElseGet(() -> stageResultRepository.findByEditionIdAndStageNumber(editionId, stageNumber)
+                .filter(result -> Boolean.TRUE.equals(result.getPublished()))
+                .map(this::toAdminStageResultResponse)
+                .orElseThrow(() -> ApiException.notFound("STAGE_NOT_FOUND", "The requested stage result was not found.")));
+    }
+
     @Transactional
-    public StageResultResponse saveStageResult(long editionId, int stageNumber, SaveStageResultRequest request) {
+    public AdminStageResultResponse saveStageResult(long editionId, int stageNumber, SaveStageResultRequest request) {
         EditionEntity edition = requireKnownEdition(editionId);
         validateStageSequenceForSave(edition, stageNumber);
-        if (stageResultRepository.findByEditionIdAndStageNumber(editionId, stageNumber).isPresent()) {
+        if (stageResultRepository.findByEditionIdAndStageNumber(editionId, stageNumber)
+            .filter(result -> Boolean.TRUE.equals(result.getPublished())).isPresent()) {
             throw ApiException.conflict("STAGE_SEQUENCE_CONFLICT", "The stage result already exists and must be corrected through the correction endpoint.");
         }
 
         validateStageResultRequest(editionId, request);
-        StageResultEntity stageResult = toStageResultEntity(editionId, stageNumber, request);
-        stageResult.setSavedAt(OffsetDateTime.now());
-        stageResult.setCalculatedAt(null);
-        stageResult.setPublished(false);
-        stageResultRepository.save(stageResult);
-        return new StageResultResponse(editionId, stageNumber, stageResult.getSavedAt());
+        PendingStageResultEntity pending = toPendingStageResultEntity(editionId, stageNumber, request);
+        pending.setSavedAt(OffsetDateTime.now());
+        return toAdminStageResultResponse(pendingStageResultRepository.save(pending));
     }
 
     @Transactional
-    public StageCalculationResponse correctStageResult(long editionId, int stageNumber, SaveStageResultRequest request) {
+    public AdminStageResultResponse correctStageResult(long editionId, int stageNumber, SaveStageResultRequest request) {
         requireKnownEdition(editionId);
-        StageResultEntity stageResult = stageResultRepository.findByEditionIdAndStageNumber(editionId, stageNumber)
-            .orElseThrow(() -> ApiException.notFound("STAGE_NOT_FOUND", "The requested stage result was not found."));
-        StageResultEntity latestSavedStage = stageResultRepository.findTopByEditionIdOrderByStageNumberDesc(editionId)
-            .orElseThrow(() -> ApiException.notFound("STAGE_NOT_FOUND", "The requested stage result was not found."));
-        if (!latestSavedStage.getStageNumber().equals(stageNumber)) {
+        if (getLatestSavedStageNumber(editionId) != stageNumber) {
             throw ApiException.forbidden("STAGE_CORRECTION_FORBIDDEN", "Only the latest saved stage can be corrected.");
         }
 
         validateStageResultRequest(editionId, request);
-        StageResultEntity correctedStage = toStageResultEntity(editionId, stageNumber, request);
+        PendingStageResultEntity correctedStage = toPendingStageResultEntity(editionId, stageNumber, request);
         correctedStage.setSavedAt(OffsetDateTime.now());
-        correctedStage.setCalculatedAt(stageResult.getCalculatedAt());
-        correctedStage.setPublished(false);
-        stageResultRepository.save(correctedStage);
-        return standingsCalculationService.calculateStage(editionId, stageNumber);
+        return toAdminStageResultResponse(pendingStageResultRepository.save(correctedStage));
     }
 
     public StageCalculationResponse calculateStage(long editionId, int stageNumber) {
@@ -358,7 +375,8 @@ public class AdminApiService {
     }
 
     private void validateStageSequenceForSave(EditionEntity edition, int stageNumber) {
-        if (edition.getCurrentStage() != stageNumber) {
+        int nextStage = Math.max(1, edition.getCurrentStage());
+        if (nextStage != stageNumber) {
             throw ApiException.conflict(
                 "STAGE_SEQUENCE_CONFLICT",
                 "Stage result cannot be saved because the previous stage is not fully processed."
@@ -366,6 +384,12 @@ public class AdminApiService {
         }
 
         if (stageNumber > 1) {
+            if (pendingStageResultRepository.findByEditionIdAndStageNumber(edition.getId(), stageNumber - 1).isPresent()) {
+                throw ApiException.conflict(
+                    "STAGE_SEQUENCE_CONFLICT",
+                    "Stage result cannot be saved because the previous stage is not fully processed."
+                );
+            }
             StageResultEntity previousStage = stageResultRepository.findByEditionIdAndStageNumber(edition.getId(), stageNumber - 1)
                 .orElseThrow(() -> ApiException.conflict(
                     "STAGE_SEQUENCE_CONFLICT",
@@ -441,8 +465,8 @@ public class AdminApiService {
         }
     }
 
-    private StageResultEntity toStageResultEntity(long editionId, int stageNumber, SaveStageResultRequest request) {
-        StageResultEntity entity = new StageResultEntity();
+    private PendingStageResultEntity toPendingStageResultEntity(long editionId, int stageNumber, SaveStageResultRequest request) {
+        PendingStageResultEntity entity = new PendingStageResultEntity();
         entity.setEditionId(editionId);
         entity.setStageNumber(stageNumber);
         entity.setFinishers(request.getFinishers().stream().map(item -> new PlacedBibData(item.getPlace(), item.getRaceBibNumber())).toList());
@@ -454,6 +478,67 @@ public class AdminApiService {
         entity.setMostCombativeRaceBib(request.getMostCombativeRaceBibNumber());
         entity.setWithdrawals(request.getWithdrawals() == null ? List.of() : List.copyOf(request.getWithdrawals()));
         return entity;
+    }
+
+    private AdminStageResultResponse toAdminStageResultResponse(PendingStageResultEntity pending) {
+        return toAdminStageResultResponse(
+            pending.getEditionId(), pending.getStageNumber(), pending.getFinishers(), pending.getLastFive(),
+            pending.getYellowRaceBib(), pending.getPointsRaceBib(), pending.getMountainsRaceBib(), pending.getWhiteRaceBib(),
+            pending.getMostCombativeRaceBib(), pending.getWithdrawals(), pending.getSavedAt(), null,
+            AdminStageResultResponse.StateEnum.PENDING_CALCULATION
+        );
+    }
+
+    private AdminStageResultResponse toAdminStageResultResponse(StageResultEntity result) {
+        return toAdminStageResultResponse(
+            result.getEditionId(), result.getStageNumber(), result.getFinishers(), result.getLastFive(),
+            result.getYellowRaceBib(), result.getPointsRaceBib(), result.getMountainsRaceBib(), result.getWhiteRaceBib(),
+            result.getMostCombativeRaceBib(), result.getWithdrawals(), result.getSavedAt(), result.getCalculatedAt(),
+            AdminStageResultResponse.StateEnum.PUBLISHED
+        );
+    }
+
+    private AdminStageResultResponse toAdminStageResultResponse(
+        long editionId,
+        int stageNumber,
+        List<PlacedBibData> finishers,
+        List<PlacedBibData> lastFive,
+        Integer yellow,
+        Integer points,
+        Integer mountains,
+        Integer white,
+        Integer mostCombative,
+        List<Integer> withdrawals,
+        OffsetDateTime savedAt,
+        OffsetDateTime calculatedAt,
+        AdminStageResultResponse.StateEnum state
+    ) {
+        List<BibPlacement> finisherItems = finishers.stream().map(item -> new BibPlacement(item.place(), item.raceBibNumber())).toList();
+        List<BibPlacement> lastFiveItems = lastFive.stream().map(item -> new BibPlacement(item.place(), item.raceBibNumber())).toList();
+        return new AdminStageResultResponse(
+            editionId,
+            stageNumber,
+            finisherItems,
+            lastFiveItems,
+            new com.rvdijkz.tour.api.model.JerseyLeaders(yellow, points, mountains, white),
+            withdrawals,
+            savedAt,
+            state
+        ).mostCombativeRaceBibNumber(mostCombative).calculatedAt(calculatedAt);
+    }
+
+    private int getLatestSavedStageNumber(long editionId) {
+        int publishedStage = stageResultRepository.findTopByEditionIdOrderByStageNumberDesc(editionId)
+            .map(result -> result.getStageNumber())
+            .orElse(0);
+        int pendingStage = pendingStageResultRepository.findTopByEditionIdOrderByStageNumberDesc(editionId)
+            .map(result -> result.getStageNumber())
+            .orElse(0);
+        int latest = Math.max(publishedStage, pendingStage);
+        if (latest == 0) {
+            throw ApiException.notFound("STAGE_NOT_FOUND", "The requested stage result was not found.");
+        }
+        return latest;
     }
 
     private void validateFinalResultsAllowed(long editionId) {
@@ -512,4 +597,3 @@ public class AdminApiService {
         }
     }
 }
-

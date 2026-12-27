@@ -12,6 +12,7 @@ import com.rvdijkz.tour.persistence.entity.FinalResultEntity;
 import com.rvdijkz.tour.persistence.entity.PlayerAccountEntity;
 import com.rvdijkz.tour.persistence.entity.PlayerEntryVersionEntity;
 import com.rvdijkz.tour.persistence.entity.PlayerPredictionVersionEntity;
+import com.rvdijkz.tour.persistence.entity.PendingStageResultEntity;
 import com.rvdijkz.tour.persistence.entity.RiderEntity;
 import com.rvdijkz.tour.persistence.entity.StageHistoryEntity;
 import com.rvdijkz.tour.persistence.entity.StageResultEntity;
@@ -22,6 +23,7 @@ import com.rvdijkz.tour.persistence.repository.FinalResultRepository;
 import com.rvdijkz.tour.persistence.repository.PlayerAccountRepository;
 import com.rvdijkz.tour.persistence.repository.PlayerEntryVersionRepository;
 import com.rvdijkz.tour.persistence.repository.PlayerPredictionVersionRepository;
+import com.rvdijkz.tour.persistence.repository.PendingStageResultRepository;
 import com.rvdijkz.tour.persistence.repository.StageHistoryRepository;
 import com.rvdijkz.tour.persistence.repository.StageResultRepository;
 import com.rvdijkz.tour.persistence.repository.StandingRepository;
@@ -48,6 +50,7 @@ public class StandingsCalculationService {
     private final EditionRepository editionRepository;
     private final DoublePointsStageRepository doublePointsStageRepository;
     private final StageResultRepository stageResultRepository;
+    private final PendingStageResultRepository pendingStageResultRepository;
     private final FinalResultRepository finalResultRepository;
     private final PlayerEntryVersionRepository playerEntryVersionRepository;
     private final PlayerPredictionVersionRepository playerPredictionVersionRepository;
@@ -61,6 +64,7 @@ public class StandingsCalculationService {
         EditionRepository editionRepository,
         DoublePointsStageRepository doublePointsStageRepository,
         StageResultRepository stageResultRepository,
+        PendingStageResultRepository pendingStageResultRepository,
         FinalResultRepository finalResultRepository,
         PlayerEntryVersionRepository playerEntryVersionRepository,
         PlayerPredictionVersionRepository playerPredictionVersionRepository,
@@ -73,6 +77,7 @@ public class StandingsCalculationService {
         this.editionRepository = editionRepository;
         this.doublePointsStageRepository = doublePointsStageRepository;
         this.stageResultRepository = stageResultRepository;
+        this.pendingStageResultRepository = pendingStageResultRepository;
         this.finalResultRepository = finalResultRepository;
         this.playerEntryVersionRepository = playerEntryVersionRepository;
         this.playerPredictionVersionRepository = playerPredictionVersionRepository;
@@ -86,8 +91,11 @@ public class StandingsCalculationService {
     @Transactional
     public StageCalculationResponse calculateStage(long editionId, int stageNumber) {
         EditionEntity edition = getEdition(editionId);
-        StageResultEntity stageResult = stageResultRepository.findByEditionIdAndStageNumber(editionId, stageNumber)
-            .orElseThrow(() -> ApiException.conflict("STAGE_CALCULATION_CONFLICT", "Stage input must be saved before calculation can run."));
+        PendingStageResultEntity pendingInput = pendingStageResultRepository.findByEditionIdAndStageNumber(editionId, stageNumber).orElse(null);
+        StageResultEntity stageResult = pendingInput == null
+            ? stageResultRepository.findByEditionIdAndStageNumber(editionId, stageNumber)
+                .orElseThrow(() -> ApiException.conflict("STAGE_CALCULATION_CONFLICT", "Stage input must be saved before calculation can run."))
+            : toStageResultEntity(pendingInput);
         validateStageIsLatestSaved(editionId, stageNumber);
 
         List<PlayerStandingSnapshot> standings = buildStageStandings(editionId, stageNumber, stageResult);
@@ -97,6 +105,9 @@ public class StandingsCalculationService {
         stageResult.setCalculatedAt(calculatedAt);
         stageResult.setPublished(true);
         stageResultRepository.save(stageResult);
+        if (pendingInput != null) {
+            pendingStageResultRepository.delete(pendingInput);
+        }
 
         edition.setCurrentStage(Math.max(edition.getCurrentStage(), Math.min(FINAL_STAGE_NUMBER, stageNumber + 1)));
         editionRepository.save(edition);
@@ -132,11 +143,31 @@ public class StandingsCalculationService {
     }
 
     private void validateStageIsLatestSaved(long editionId, int stageNumber) {
-        StageResultEntity latestStage = stageResultRepository.findTopByEditionIdOrderByStageNumberDesc(editionId)
-            .orElseThrow(() -> ApiException.conflict("STAGE_CALCULATION_CONFLICT", "Stage input must be saved before calculation can run."));
-        if (!latestStage.getStageNumber().equals(stageNumber)) {
+        int publishedStage = stageResultRepository.findTopByEditionIdOrderByStageNumberDesc(editionId)
+            .map(StageResultEntity::getStageNumber)
+            .orElse(0);
+        int pendingStage = pendingStageResultRepository.findTopByEditionIdOrderByStageNumberDesc(editionId)
+            .map(PendingStageResultEntity::getStageNumber)
+            .orElse(0);
+        if (Math.max(publishedStage, pendingStage) != stageNumber) {
             throw ApiException.conflict("STAGE_CALCULATION_CONFLICT", "Only the latest saved stage can be calculated or recalculated.");
         }
+    }
+
+    private StageResultEntity toStageResultEntity(PendingStageResultEntity pending) {
+        StageResultEntity result = new StageResultEntity();
+        result.setEditionId(pending.getEditionId());
+        result.setStageNumber(pending.getStageNumber());
+        result.setFinishers(pending.getFinishers());
+        result.setLastFive(pending.getLastFive());
+        result.setYellowRaceBib(pending.getYellowRaceBib());
+        result.setPointsRaceBib(pending.getPointsRaceBib());
+        result.setMountainsRaceBib(pending.getMountainsRaceBib());
+        result.setWhiteRaceBib(pending.getWhiteRaceBib());
+        result.setMostCombativeRaceBib(pending.getMostCombativeRaceBib());
+        result.setWithdrawals(pending.getWithdrawals());
+        result.setSavedAt(pending.getSavedAt());
+        return result;
     }
 
     private List<PlayerStandingSnapshot> buildStageStandings(long editionId, int stageNumber, StageResultEntity stageResult) {

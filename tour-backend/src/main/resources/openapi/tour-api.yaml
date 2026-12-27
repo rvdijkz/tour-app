@@ -276,6 +276,11 @@ paths:
         - Admin
       operationId: createEdition
       summary: Create a new annual edition and clear edition-scoped game data
+      description: >-
+        Replaces the active edition, clearing its game data and rider list while
+        retaining player accounts and the configured reserve budget, required
+        nationality, and double-points stages. The entry deadline must be set
+        again for the new edition. The active edition identifier may be reused.
       security:
         - bearerAuth: []
       requestBody:
@@ -537,11 +542,36 @@ paths:
           $ref: '#/components/responses/Conflict'
 
   /admin/editions/{editionId}/stages/{stageNumber}/results:
+    get:
+      tags:
+        - Admin
+      operationId: getAdminStageResult
+      summary: Get the latest saved input for a stage
+      description: Returns pending input when it exists; otherwise returns the published input.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+        - $ref: '#/components/parameters/StageNumber'
+      responses:
+        '200':
+          description: Latest saved stage input and calculation state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminStageResultResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
     put:
       tags:
         - Admin
       operationId: saveStageResult
-      summary: Save complete result data for a stage
+      summary: Save new complete stage input for calculation
+      description: When the edition is at stage 0, stage 1 is the first available stage. Subsequent stages require the preceding stage's latest saved input to be published.
       security:
         - bearerAuth: []
       parameters:
@@ -555,11 +585,11 @@ paths:
               $ref: '#/components/schemas/SaveStageResultRequest'
       responses:
         '200':
-          description: Stage result saved
+          description: Stage input saved and awaiting calculation
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StageResultResponse'
+                $ref: '#/components/schemas/AdminStageResultResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -574,7 +604,7 @@ paths:
       tags:
         - Admin
       operationId: correctStageResult
-      summary: Correct the latest saved stage result
+      summary: Save a correction to the latest stage input for calculation
       security:
         - bearerAuth: []
       parameters:
@@ -588,11 +618,11 @@ paths:
               $ref: '#/components/schemas/SaveStageResultRequest'
       responses:
         '200':
-          description: Stage correction saved and recalculated
+          description: Stage correction saved and awaiting calculation
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StageCalculationResponse'
+                $ref: '#/components/schemas/AdminStageResultResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -992,6 +1022,7 @@ components:
         currentStage:
           type: integer
           minimum: 0
+          description: The stage available for result entry; 0 indicates the race has not started and stage 1 is available.
         doublePointsStages:
           type: array
           items:
@@ -1688,6 +1719,62 @@ components:
         savedAt:
           type: string
           format: date-time
+
+    AdminStageResultResponse:
+      type: object
+      required:
+        - editionId
+        - stageNumber
+        - finishers
+        - lastFive
+        - jerseyLeaders
+        - withdrawals
+        - savedAt
+        - state
+      properties:
+        editionId:
+          type: integer
+          format: int64
+          minimum: 1
+        stageNumber:
+          type: integer
+          minimum: 1
+          maximum: 21
+        finishers:
+          type: array
+          minItems: 20
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/BibPlacement'
+        lastFive:
+          type: array
+          minItems: 5
+          maxItems: 5
+          items:
+            $ref: '#/components/schemas/BibPlacement'
+        jerseyLeaders:
+          $ref: '#/components/schemas/JerseyLeaders'
+        mostCombativeRaceBibNumber:
+          type: integer
+          minimum: 1
+          nullable: true
+        withdrawals:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+        savedAt:
+          type: string
+          format: date-time
+        calculatedAt:
+          type: string
+          format: date-time
+          nullable: true
+        state:
+          type: string
+          enum:
+            - PENDING_CALCULATION
+            - PUBLISHED
 
     StageCalculationResponse:
       type: object

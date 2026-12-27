@@ -3,6 +3,7 @@ package com.rvdijkz.tour.api.controller;
 import com.rvdijkz.tour.api.model.CreateEditionRequest;
 import com.rvdijkz.tour.api.model.CreateEditionResponse;
 import com.rvdijkz.tour.api.model.CreatePlayerRequest;
+import com.rvdijkz.tour.api.model.AdminStageResultResponse;
 import com.rvdijkz.tour.api.model.DeadlineConfigurationResponse;
 import com.rvdijkz.tour.api.model.DoublePointsStagesConfigurationResponse;
 import com.rvdijkz.tour.api.model.FinalResultsResponse;
@@ -15,7 +16,6 @@ import com.rvdijkz.tour.api.model.RiderImportResponse;
 import com.rvdijkz.tour.api.model.SaveFinalResultsRequest;
 import com.rvdijkz.tour.api.model.SaveStageResultRequest;
 import com.rvdijkz.tour.api.model.StageCalculationResponse;
-import com.rvdijkz.tour.api.model.StageResultResponse;
 import com.rvdijkz.tour.api.model.UpdateDeadlineRequest;
 import com.rvdijkz.tour.api.model.UpdateDoublePointsStagesRequest;
 import com.rvdijkz.tour.api.model.UpdateRequiredNationalityRequest;
@@ -87,7 +87,12 @@ public class AdminApiController implements AdminApi {
     }
 
     @Override
-    public ResponseEntity<StageResultResponse> saveStageResult(
+    public ResponseEntity<AdminStageResultResponse> getAdminStageResult(Long editionId, Integer stageNumber) {
+        return ResponseEntity.ok(adminApiService.getAdminStageResult(editionId, stageNumber));
+    }
+
+    @Override
+    public ResponseEntity<AdminStageResultResponse> saveStageResult(
         Long editionId,
         Integer stageNumber,
         SaveStageResultRequest saveStageResultRequest
@@ -96,7 +101,7 @@ public class AdminApiController implements AdminApi {
     }
 
     @Override
-    public ResponseEntity<StageCalculationResponse> correctStageResult(
+    public ResponseEntity<AdminStageResultResponse> correctStageResult(
         Long editionId,
         Integer stageNumber,
         SaveStageResultRequest saveStageResultRequest

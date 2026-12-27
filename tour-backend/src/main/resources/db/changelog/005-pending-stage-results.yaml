@@ -1,0 +1,86 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-create-pending-stage-result
+      author: copilot
+      changes:
+        - createTable:
+            tableName: stage_result_pending
+            columns:
+              - column:
+                  name: edition_id
+                  type: BIGINT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: stage_number
+                  type: INT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: finishers
+                  type: VARCHAR(512)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: last_five
+                  type: VARCHAR(128)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: yellow_race_bib
+                  type: INT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: points_race_bib
+                  type: INT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: mountains_race_bib
+                  type: INT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: white_race_bib
+                  type: INT
+                  constraints:
+                    nullable: false
+              - column:
+                  name: most_combative_race_bib
+                  type: INT
+              - column:
+                  name: withdrawals
+                  type: VARCHAR(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: saved_at
+                  type: TIMESTAMP WITH TIME ZONE
+                  constraints:
+                    nullable: false
+        - addPrimaryKey:
+            tableName: stage_result_pending
+            columnNames: edition_id, stage_number
+            constraintName: pk_stage_result_pending
+        - addForeignKeyConstraint:
+            baseTableName: stage_result_pending
+            baseColumnNames: edition_id
+            referencedTableName: edition
+            referencedColumnNames: id
+            constraintName: fk_stage_result_pending_edition
+        - sql:
+            sql: >-
+              INSERT INTO stage_result_pending (
+                edition_id, stage_number, finishers, last_five, yellow_race_bib,
+                points_race_bib, mountains_race_bib, white_race_bib,
+                most_combative_race_bib, withdrawals, saved_at
+              )
+              SELECT edition_id, stage_number, finishers, last_five, yellow_race_bib,
+                points_race_bib, mountains_race_bib, white_race_bib,
+                most_combative_race_bib, withdrawals, saved_at
+              FROM stage_result WHERE published = FALSE
+        - sql:
+            sql: DELETE FROM stage_result WHERE published = FALSE
+
+

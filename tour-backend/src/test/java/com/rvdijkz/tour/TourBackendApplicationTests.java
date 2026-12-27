@@ -3,8 +3,13 @@ package com.rvdijkz.tour;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.groups.Tuple.tuple;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -12,6 +17,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rvdijkz.tour.api.error.ApiException;
 import com.rvdijkz.tour.api.model.BibPlacement;
+import com.rvdijkz.tour.api.model.AdminStageResultResponse;
 import com.rvdijkz.tour.api.model.ClassificationPrediction;
 import com.rvdijkz.tour.api.model.ClassificationType;
 import com.rvdijkz.tour.api.model.EntryResponse;
@@ -29,10 +35,12 @@ import com.rvdijkz.tour.api.model.UpdateReserveBudgetRequest;
 import com.rvdijkz.tour.application.AdminApiService;
 import com.rvdijkz.tour.application.PlayerApiService;
 import com.rvdijkz.tour.application.PublicApiService;
+import com.rvdijkz.tour.application.StageScoringService;
 import com.rvdijkz.tour.persistence.entity.StageHistoryEntity;
 import com.rvdijkz.tour.persistence.entity.StageResultEntity;
 import com.rvdijkz.tour.persistence.repository.EditionRepository;
 import com.rvdijkz.tour.persistence.repository.PlayerPredictionVersionRepository;
+import com.rvdijkz.tour.persistence.repository.PendingStageResultRepository;
 import com.rvdijkz.tour.persistence.repository.StageHistoryRepository;
 import com.rvdijkz.tour.persistence.repository.StageResultRepository;
 import com.rvdijkz.tour.persistence.repository.StandingRepository;
@@ -43,6 +51,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -87,6 +96,12 @@ class TourBackendApplicationTests {
     private StageResultRepository stageResultRepository;
 
     @Autowired
+    private PendingStageResultRepository pendingStageResultRepository;
+
+    @MockitoSpyBean
+    private StageScoringService stageScoringService;
+
+    @Autowired
     private StageHistoryRepository stageHistoryRepository;
 
     @Autowired
@@ -104,6 +119,65 @@ class TourBackendApplicationTests {
         registry.add("spring.liquibase.url", () -> TEST_DATASOURCE_URL);
         registry.add("spring.liquibase.user", () -> TEST_DATASOURCE_USERNAME);
         registry.add("spring.liquibase.password", () -> TEST_DATASOURCE_PASSWORD);
+    }
+
+    @Test
+    void createEditionReplacesExistingEditionAndRetainsConfiguration() throws Exception {
+        var existing = editionRepository.findById(EDITION_ID).orElseThrow();
+        existing.setReserveBudget(31);
+        existing.setRequiredNationality("NLD");
+        existing.setCurrentStage(7);
+        playerApiService.saveEntryDraft(EDITION_ID, new SaveEntryDraftRequest("Old team"));
+        entityManager.flush();
+        long playerCount = ((Number) entityManager.createNativeQuery("select count(*) from player_account").getSingleResult()).longValue();
+
+        mockMvc.perform(post("/admin/editions")
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("{\"year\":2027}"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.editionId").value(EDITION_ID))
+            .andExpect(jsonPath("$.year").value(2027))
+            .andExpect(jsonPath("$.cleared.teams").value(true));
+        entityManager.flush();
+        entityManager.clear();
+
+        var created = editionRepository.findById(EDITION_ID).orElseThrow();
+        assertThat(created.getYear()).isEqualTo(2027);
+        assertThat(created.getReserveBudget()).isEqualTo(31);
+        assertThat(created.getRequiredNationality()).isEqualTo("NLD");
+        assertThat(created.getCurrentStage()).isEqualTo(1);
+        assertThat(entityManager.createNativeQuery("select stage_number from edition_double_points_stage order by stage_number").getResultList())
+            .containsExactly(5, 12);
+        assertThat(((Number) entityManager.createNativeQuery("select count(*) from player_account").getSingleResult()).longValue())
+            .isEqualTo(playerCount);
+        assertThat(((Number) entityManager.createNativeQuery("select count(*) from player_entry_version").getSingleResult()).longValue())
+            .isZero();
+        assertThat(((Number) entityManager.createNativeQuery("select count(*) from rider").getSingleResult()).longValue())
+            .isZero();
+    }
+
+    @Test
+    void createEditionWorksWithoutAnExistingEdition() throws Exception {
+        mockMvc.perform(post("/admin/editions")
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("{\"year\":2027}"))
+            .andExpect(status().isCreated());
+        entityManager.flush();
+        entityManager.createNativeQuery("delete from edition_double_points_stage").executeUpdate();
+        entityManager.createNativeQuery("delete from edition").executeUpdate();
+        entityManager.clear();
+
+        mockMvc.perform(post("/admin/editions")
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .content("{\"year\":2028}"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.editionId").value(EDITION_ID))
+            .andExpect(jsonPath("$.year").value(2028));
+        entityManager.flush();
+        entityManager.clear();
+        var created = editionRepository.findById(EDITION_ID).orElseThrow();
+        assertThat(created.getReserveBudget()).isEqualTo(20);
+        assertThat(created.getRequiredNationality()).isEqualTo("FRA");
     }
 
     @Test
@@ -289,6 +363,33 @@ class TourBackendApplicationTests {
     }
 
     @Test
+    void stageZeroAllowsOnlyStageOneUntilItIsPublished() {
+        var edition = editionRepository.findById(EDITION_ID).orElseThrow();
+        edition.setCurrentStage(0);
+        editionRepository.saveAndFlush(edition);
+
+        assertThatThrownBy(() -> adminApiService.saveStageResult(EDITION_ID, 2, validStageResultRequest()))
+            .isInstanceOf(ApiException.class)
+            .extracting(error -> ((ApiException) error).getCode())
+            .isEqualTo("STAGE_SEQUENCE_CONFLICT");
+
+        AdminStageResultResponse saved = adminApiService.saveStageResult(EDITION_ID, 1, validStageResultRequest());
+        assertThat(saved.getState()).isEqualTo(AdminStageResultResponse.StateEnum.PENDING_CALCULATION);
+        assertThat(adminApiService.getAdminStageResult(EDITION_ID, 1).getStageNumber()).isEqualTo(1);
+
+        assertThatThrownBy(() -> adminApiService.saveStageResult(EDITION_ID, 2, validStageResultRequest()))
+            .isInstanceOf(ApiException.class)
+            .extracting(error -> ((ApiException) error).getCode())
+            .isEqualTo("STAGE_SEQUENCE_CONFLICT");
+
+        assertThat(adminApiService.calculateStage(EDITION_ID, 1).getPublished()).isTrue();
+        assertThat(editionRepository.findById(EDITION_ID)).get()
+            .extracting(current -> current.getCurrentStage()).isEqualTo(2);
+        assertThat(adminApiService.saveStageResult(EDITION_ID, 2, validStageResultRequest()).getState())
+            .isEqualTo(AdminStageResultResponse.StateEnum.PENDING_CALCULATION);
+    }
+
+    @Test
     void calculateStagePublishesStandingsForSubmittedPlayers() {
         playerApiService.saveEntryDraft(EDITION_ID, validEntryDraftRequest());
         playerApiService.savePredictions(EDITION_ID, validPredictionsRequest());
@@ -302,6 +403,73 @@ class TourBackendApplicationTests {
         assertThat(standingRepository.findByEditionIdAndStageOrderByRankPositionAsc(EDITION_ID, 1))
             .extracting(standing -> standing.getPlayerId())
             .containsExactly(1L);
+    }
+
+    @Test
+    void stageInputRemainsPendingUntilSuccessfulCalculationAndIsAvailableForRetry() {
+        playerApiService.saveEntryDraft(EDITION_ID, validEntryDraftRequest());
+        playerApiService.savePredictions(EDITION_ID, validPredictionsRequest());
+        playerApiService.submitEntry(EDITION_ID);
+
+        AdminStageResultResponse saved = adminApiService.saveStageResult(EDITION_ID, 1, validStageResultRequest());
+
+        assertThat(saved.getState()).isEqualTo(AdminStageResultResponse.StateEnum.PENDING_CALCULATION);
+        assertThat(pendingStageResultRepository.findByEditionIdAndStageNumber(EDITION_ID, 1)).isPresent();
+        assertThat(stageResultRepository.findByEditionIdAndStageNumber(EDITION_ID, 1)).isEmpty();
+        assertThat(adminApiService.getAdminStageResult(EDITION_ID, 1).getFinishers()).hasSize(20);
+
+        StageCalculationResponse calculation = adminApiService.calculateStage(EDITION_ID, 1);
+
+        assertThat(calculation.getPublished()).isTrue();
+        assertThat(pendingStageResultRepository.findByEditionIdAndStageNumber(EDITION_ID, 1)).isEmpty();
+        assertThat(adminApiService.getAdminStageResult(EDITION_ID, 1).getState())
+            .isEqualTo(AdminStageResultResponse.StateEnum.PUBLISHED);
+    }
+
+    @Test
+    void failedCorrectionCalculationKeepsPreviousPublicationAndCanBeRetried() {
+        playerApiService.saveEntryDraft(EDITION_ID, validEntryDraftRequest());
+        playerApiService.savePredictions(EDITION_ID, validPredictionsRequest());
+        playerApiService.submitEntry(EDITION_ID);
+        adminApiService.saveStageResult(EDITION_ID, 1, validStageResultRequest());
+        adminApiService.calculateStage(EDITION_ID, 1);
+        int publishedPoints = stageHistoryRepository.findByEditionIdAndPlayerIdAndStage(EDITION_ID, 1L, 1)
+            .orElseThrow().getStagePoints();
+
+        SaveStageResultRequest correction = validStageResultRequest();
+        List<BibPlacement> correctedFinishers = new java.util.ArrayList<>(correction.getFinishers());
+        correctedFinishers.set(2, new BibPlacement(3, 20));
+        correctedFinishers.set(19, new BibPlacement(20, 3));
+        correction.setFinishers(correctedFinishers);
+        AdminStageResultResponse pendingCorrection = adminApiService.correctStageResult(EDITION_ID, 1, correction);
+        assertThat(pendingCorrection.getState()).isEqualTo(AdminStageResultResponse.StateEnum.PENDING_CALCULATION);
+        assertThat(stageHistoryRepository.findByEditionIdAndPlayerIdAndStage(EDITION_ID, 1L, 1))
+            .get().extracting(StageHistoryEntity::getStagePoints).isEqualTo(publishedPoints);
+
+        doThrow(new IllegalStateException("Simulated calculation failure"))
+            .doCallRealMethod()
+            .when(stageScoringService)
+            .calculateStageScore(any(), any(), any(), any(), anyBoolean());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adminApiService.calculateStage(EDITION_ID, 1))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("Simulated calculation failure");
+
+        assertThat(pendingStageResultRepository.findByEditionIdAndStageNumber(EDITION_ID, 1)).isPresent();
+        assertThat(stageResultRepository.findByEditionIdAndStageNumber(EDITION_ID, 1))
+            .get().extracting(StageResultEntity::getPublished).isEqualTo(true);
+        assertThat(stageHistoryRepository.findByEditionIdAndPlayerIdAndStage(EDITION_ID, 1L, 1))
+            .get().extracting(StageHistoryEntity::getStagePoints).isEqualTo(publishedPoints);
+        assertThat(adminApiService.getAdminStageResult(EDITION_ID, 1).getState())
+            .isEqualTo(AdminStageResultResponse.StateEnum.PENDING_CALCULATION);
+
+        StageCalculationResponse retry = adminApiService.calculateStage(EDITION_ID, 1);
+
+        assertThat(retry.getPublished()).isTrue();
+        assertThat(pendingStageResultRepository.findByEditionIdAndStageNumber(EDITION_ID, 1)).isEmpty();
+        assertThat(stageResultRepository.findByEditionIdAndStageNumber(EDITION_ID, 1))
+            .get().extracting(StageResultEntity::getPublished).isEqualTo(true);
+        assertThat(stageHistoryRepository.findByEditionIdAndPlayerIdAndStage(EDITION_ID, 1L, 1))
+            .get().extracting(StageHistoryEntity::getStagePoints).isNotEqualTo(publishedPoints);
     }
 
     @Test

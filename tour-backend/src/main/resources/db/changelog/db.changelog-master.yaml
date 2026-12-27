@@ -7,3 +7,5 @@ databaseChangeLog:
       file: db/changelog/003-align-generated-id-counters.yaml
   - include:
       file: db/changelog/004-seed-frontend-demo-data.yaml
+  - include:
+      file: db/changelog/005-pending-stage-results.yaml

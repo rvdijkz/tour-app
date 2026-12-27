@@ -1,3 +1,5 @@
+import type { components } from "./openapi.generated";
+
 /**
  * Public health payload returned by the backend API.
  */
@@ -169,6 +171,13 @@ export interface DoublePointsStagesConfigurationResponse {
   doublePointsStages: number[];
   locked: boolean;
 }
+
+export type BibPlacement = components["schemas"]["BibPlacement"];
+export type JerseyLeaders = components["schemas"]["JerseyLeaders"];
+export type SaveStageResultRequest = components["schemas"]["SaveStageResultRequest"];
+export type AdminStageResultResponse = components["schemas"]["AdminStageResultResponse"];
+export type AdminStageResultState = AdminStageResultResponse["state"];
+export type StageCalculationResponse = components["schemas"]["StageCalculationResponse"];
 
 export type EntryStatus = "DRAFT" | "SUBMITTED";
 

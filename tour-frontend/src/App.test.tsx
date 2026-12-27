@@ -65,6 +65,7 @@ function mockPlayerEntryContext(riders: RiderSummary[], reserveBudget: number): 
 describe("App admin MVP flows", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(TourApiClient.prototype, "listRiders").mockResolvedValue({ editionId: 1, riders: [] });
     window.localStorage.clear();
     window.history.replaceState(null, "", "/");
   });
