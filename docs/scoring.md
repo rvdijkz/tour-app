@@ -36,7 +36,7 @@ Status: Approved — version 1.0.0, approved by the user on 2026-09-27. Source: 
 
 ### Double-points stages
 
-- SC-07: A stage can be designated in advance as a double-points stage, subject to the administrator permissions and entry-deadline lock in AD-22 and AD-24 in [administration](administration.md). Only stage placing points (SC-01 and SC-02) for team positions 1–11 are doubled. Position bonuses, jersey points, most-combative points, and withdrawal deductions retain their normal values. Kluns scoring is unchanged.
+- SC-07: A stage can be designated in advance as a double-points stage for its edition, subject to the administrator permissions and entry-deadline lock in AD-22 and AD-24 in [administration](administration.md). Configuration initialization for new editions follows AD-29. Only stage placing points (SC-01 and SC-02) for team positions 1-11 are doubled. Position bonuses, jersey points, most-combative points, and withdrawal deductions retain their normal values. Kluns scoring is unchanged.
 
 ### Jerseys
 
@@ -75,12 +75,12 @@ Scope decision: overlap between the top 20 and last five in a stage with very fe
 
 ### Standings and final ranking
 
-- SC-12: After each stage, all accepted participating teams under GR-24 in [game rules](game-rules.md) are scored using the latest valid saved stage input and the standings are calculated. Automatic calculation, correction, retry, and publication of the complete outcome follow AD-08–AD-10 and AD-28 in [administration](administration.md). Players with equal points share a rank in intermediate standings; the finisher prediction is not used to break intermediate ties.
+- SC-12: After each stage of the active edition, all accepted participating teams in that edition under GR-24 in [game rules](game-rules.md) are scored using that edition's latest valid saved stage input and its standings are calculated. Automatic calculation, correction, retry, and publication of the complete outcome follow AD-08-AD-10 and AD-28 in [administration](administration.md). All scoring uses only the applicable edition's entries, rider data, settings, and results; historical outcomes and standings remain unchanged under AD-30. Players with equal points share a rank in intermediate standings; the finisher prediction is not used to break intermediate ties.
 - SC-13: At the final ranking, equal game scores are resolved using the predicted number of race finishers: the player whose prediction has the smallest absolute difference from the actual number ranks highest among the tied players. Players with equal game scores and equal prediction distances share a rank; there is no further tie-breaker.
 
 The actual finisher count used by SC-13 is entered by the administrator under AD-27 in [administration](administration.md).
 - SC-14: The player detail view must explain points earned by rider and scoring rule; presentation is specified in [user screens](user-screens.md).
-- SC-15: The final game score is the sum of all stage scores plus the final classification prediction points under SC-16 and SC-17. These predictions are the only additional points awarded after the race. The final tie-breaker in SC-13 applies to the resulting final game scores.
+- SC-15: The final game score for an edition is the sum of its stage scores plus its final classification prediction points under SC-16 and SC-17. These predictions are the only additional points awarded after the race. The final tie-breaker in SC-13 applies to the resulting final game scores for that edition.
 
 ### Final classification prediction points
 
@@ -101,6 +101,7 @@ For a single prediction:
 
 Unless explicitly stated otherwise, these examples concern individual scoring components on ordinary stages. They do not resolve open interactions between rules.
 
+- Calculating a stage or final results in the active edition affects only that edition's participating teams and standings, even if the same players or race bib numbers occur in historical editions. Historical scores and stage histories remain unchanged (SC-12, SC-15).
 - A standard rider winning the stage receives 12 placing points on an ordinary stage, regardless of their cumulative general-classification position.
 - A rider in team position 4 finishing fourth receives 7 placing points and a 2-point position bonus.
 - A rider in team position 11 finishing tenth receives 3 placing points and no position bonus.

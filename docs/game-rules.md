@@ -8,6 +8,9 @@ Status: Approved — version 1.0.0, approved by the user on 2026-09-27. Source: 
 | --- | --- |
 | Player | A game participant with a user account who selects a team |
 | Administrator | A user with administrative permissions who may also participate as a player under AD-01 in [administration](administration.md) |
+| Edition | The Tour de France game for one unique edition year, identified by its own stable, unique ID under AD-12 in [administration](administration.md) |
+| Active edition (current or target edition) | The edition in which game data can be entered or changed, subject to the applicable rules |
+| Historical edition | A previous edition retained for read-only access under AD-30 in [administration](administration.md) |
 | Rider | A cyclist participating in the cycling race |
 | Team | A player's ordered selection of riders |
 | Team position | A rider's numbered slot in a player's team, from 1 to 14 |
@@ -21,9 +24,9 @@ Status: Approved — version 1.0.0, approved by the user on 2026-09-27. Source: 
 
 ### Game and entries
 
-- GR-01: The application supports only the Tour de France game. Race selection and support for Giro or Vuelta are out of scope, superseding the configurable-race scope in the original description. Each year, the administrator manually starts a new edition and clears the previous teams, predictions, results, and standings; historical editions are not available to browse. Existing player accounts and configuration values are retained, as specified in AD-12 in [administration](administration.md).
+- GR-01: The application supports only the Tour de France game. Race selection and support for Giro or Vuelta are out of scope, superseding the configurable-race scope in the original description. Each annual edition has a separate identity and its own settings, riders, team entries, predictions, results, and standings. Player accounts are shared across editions. The administrator creates a new edition under AD-12 in [administration](administration.md), which becomes the active edition; historical editions and their data remain available for read-only access under AD-30. Edition-specific entry, scoring, and configuration rules apply independently to each edition. Browsing a historical edition does not change the active edition.
 - GR-02: A player supplies their own name and a team name.
-- GR-03: A player can change their team entry until the configured deadline, expressed in Dutch local time (Europe/Amsterdam), including daylight-saving changes. Entry closes exactly at that instant: saving or final submission is permitted only before the deadline, and is rejected at or after it. Closed entries are read-only unless the administrator reopens entry under AD-25 in [administration](administration.md). Draft saving, participation, and submitted-version requirements are defined in GR-23–GR-26.
+- GR-03: A player can change their team entry in the active edition until that edition's configured deadline, expressed in Dutch local time (Europe/Amsterdam), including daylight-saving changes. The deadline must be set under AD-14 in [administration](administration.md) before entry is permitted. Entry closes exactly at that instant: saving or final submission is permitted only before the deadline, and is rejected at or after it. Closed entries in the active edition are read-only unless the administrator reopens entry under AD-25. Historical edition entries remain read-only under AD-30. Draft saving, participation, and submitted-version requirements are defined in GR-23-GR-26.
 - GR-04: Alongside the team, the player must enter the predicted number of riders who will finish the Tour de France before the same entry deadline under GR-03. This prediction is required for participation. The source describes this as reaching Paris after 21 stages.
 
 ### Rider data
@@ -71,7 +74,7 @@ Configuration permissions and the locking of the reserve budget and required nat
 ### Drafts and participation
 
 - GR-23: Before the entry deadline, players may save an incomplete team or incomplete final classification predictions as a draft and return later to complete them. Saving an incomplete draft does not make it an accepted entry for participation.
-- GR-24: Participation requires a complete valid team under GR-09–GR-12, the finisher-count prediction under GR-04, and all three complete final classification prediction lists under GR-20 and GR-21 by the deadline, together with final submission under GR-25. A player without an accepted submitted version is not eligible for participation and is not scored or included as a participant in the standings. An incomplete or unsubmitted draft does not invalidate an earlier accepted submitted version under GR-26.
+- GR-24: Participation in an edition requires a complete valid team under GR-09-GR-12, the finisher-count prediction under GR-04, and all three complete final classification prediction lists under GR-20 and GR-21 by that edition's deadline, together with final submission under GR-25 in that edition. A player without an accepted submitted version in the edition is not eligible for participation and is not scored or included as a participant in its standings. An incomplete or unsubmitted draft does not invalidate an earlier accepted submitted version within the same edition under GR-26.
 - GR-25: The player must explicitly click the final submission action ("Definitief indienen") before the entry deadline. Saving a complete valid entry alone does not submit it. Final submission is accepted only when the required entry data is complete and satisfies the entry rules. Each successful final submission replaces the previously accepted version with the complete newly submitted entry.
 - GR-26: After final submission, a player may edit and save a new draft before the deadline while the previously accepted submitted version remains valid. Draft changes, including changes to the team, finisher-count prediction, and classification predictions, have no effect on that accepted version until the player successfully submits the complete revised entry again. At the deadline, the latest successfully submitted version is used for participation and scoring; unsubmitted draft changes are ignored. A failed submission does not replace the previously accepted version.
 
@@ -81,6 +84,8 @@ Entry visibility before and after the deadline is defined in UI-11–UI-13 in [u
 
 ## Acceptance criteria
 
+- A player with an accepted entry in a historical edition can use the same account in the active edition, but is not a participant in the active edition until they submit a complete valid entry for it.
+- A player cannot save or finally submit an entry in the active edition before its entry deadline has been configured, or change any entry in a historical edition, regardless of its original deadline.
 - Within an edition, two riders cannot share a game rider number or share a race bib number. A game rider number may equal a race bib number because the two number types have separate uniqueness rules.
 - Rider values of 2 and 86 are valid; values of 1, 87, or 2.5 are invalid. These per-rider limits also apply to reserves and the kluns; team budget rules remain separate.
 - A team containing the same rider in two positions fails the complete-team rules.
@@ -118,5 +123,7 @@ Entry visibility before and after the deadline is defined in UI-11–UI-13 in [u
 - A player submits version A, then attempts to submit invalid version B: submission of B fails and version A remains accepted.
 
 ## Open decisions
+
+Annual-edition creation, historical access, and entry visibility are defined in AD-12–AD-14 and AD-29–AD-30 in [administration](administration.md); the related decisions A-09–A-12 and G-09 are resolved in [open questions](open-questions.md). No migration of existing edition data is required for this development-phase change.
 
 See A-03 in [open questions](open-questions.md). G-01–G-03, G-06–G-08, A-07, and R-01–R-03 are resolved by user confirmation. Annual rider-list preparation and deadline setup are defined in AD-13 and AD-14 in [administration](administration.md). No further business assumptions or implementation details are prescribed.
