@@ -1,0 +1,1001 @@
+openapi: 3.0.3
+info:
+  title: Tour de France Game API
+  version: 0.2.0
+  description: |
+    API contract for the Tour de France game. Rule identifiers (GR, SC, AD, UI) refer to /docs.
+
+    Only the active edition (greatest year) accepts changes; writes to a historical
+    edition fail with 409 `EDITION_READ_ONLY` (AD-30).
+
+    Sign-in and password changes are handled by the identity provider. The backend
+    manages player accounts in that provider.
+servers:
+  - url: /
+tags:
+  - name: Health
+  - name: Editions
+    description: Public, read-only data. No sign-in required.
+  - name: Me
+    description: The signed-in player's own account and entry.
+  - name: AdminPlayers
+  - name: AdminEditions
+  - name: AdminResults
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Health check
+      security: []
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthStatus' }
+
+  /editions:
+    get:
+      tags: [Editions]
+      operationId: listEditions
+      summary: All editions, newest first (UI-18)
+      security: []
+      responses:
+        '200':
+          description: Editions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Edition' }
+
+  /editions/{editionId}:
+    get:
+      tags: [Editions]
+      operationId: getEdition
+      summary: Edition with its settings
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+      responses:
+        '200':
+          description: Edition
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Edition' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /editions/{editionId}/riders:
+    get:
+      tags: [Editions]
+      operationId: listRiders
+      summary: Participating riders (UI-07)
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+        - name: sort
+          in: query
+          schema: { $ref: '#/components/schemas/RiderSort' }
+      responses:
+        '200':
+          description: Riders
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Rider' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /editions/{editionId}/participants:
+    get:
+      tags: [Editions]
+      operationId: listParticipants
+      summary: Players with an accepted entry
+      description: Empty until the entry deadline has first been reached (UI-11, UI-12).
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+      responses:
+        '200':
+          description: Participants
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Participant' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /editions/{editionId}/standings:
+    get:
+      tags: [Editions]
+      operationId: getStandings
+      summary: Last successfully published standings (UI-06)
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+      responses:
+        '200':
+          description: Standings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Standings' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /editions/{editionId}/players/{playerId}:
+    get:
+      tags: [Editions]
+      operationId: getPlayerDetail
+      summary: Team, points breakdown and stage history of a participant (UI-08, UI-14)
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+        - $ref: '#/components/parameters/PlayerId'
+      responses:
+        '200':
+          description: Player detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlayerDetail' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /editions/{editionId}/stages:
+    get:
+      tags: [Editions]
+      operationId: listPublishedStageResults
+      summary: Stage results behind the published outcome
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+      responses:
+        '200':
+          description: Published stage results in stage order
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PublishedStageResult' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /editions/{editionId}/final-results:
+    get:
+      tags: [Editions]
+      operationId: getPublishedFinalResults
+      summary: Published final classifications
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+      responses:
+        '200':
+          description: Final results
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublishedFinalResults' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /me:
+    get:
+      tags: [Me]
+      operationId: getMe
+      summary: The signed-in account
+      responses:
+        '200':
+          description: Account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /me/editions/{editionId}/entry:
+    get:
+      tags: [Me]
+      operationId: getMyEntry
+      summary: Own draft and accepted submission
+      description: Returns an entry without draft and submission when nothing has been saved yet.
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+      responses:
+        '200':
+          description: Own entry
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MyEntry' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /me/editions/{editionId}/entry/draft:
+    put:
+      tags: [Me]
+      operationId: saveMyDraft
+      summary: Save a draft, complete or not (GR-23)
+      description: |
+        Replaces the draft. The accepted submission is not affected (GR-26).
+        Duplicate positions or riders are rejected. Budget and nationality
+        violations are saved and reported in `draftViolations`.
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EntryData' }
+      responses:
+        '200':
+          description: Draft saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MyEntry' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /me/editions/{editionId}/entry/submission:
+    post:
+      tags: [Me]
+      operationId: submitMyEntry
+      summary: Final submission, "Definitief indienen" (GR-25)
+      description: |
+        Accepted only when complete and valid. On failure the previously
+        accepted submission remains in place.
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EntryData' }
+      responses:
+        '200':
+          description: Submission accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MyEntry' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /admin/players:
+    get:
+      tags: [AdminPlayers]
+      operationId: listPlayers
+      responses:
+        '200':
+          description: Player accounts
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PlayerAccount' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [AdminPlayers]
+      operationId: createPlayer
+      summary: Create an account with a temporary password (AD-02 to AD-04)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePlayerRequest' }
+      responses:
+        '201':
+          description: Created. The password is returned only once.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemporaryPassword' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /admin/players/{playerId}/temporary-password:
+    post:
+      tags: [AdminPlayers]
+      operationId: issueTemporaryPassword
+      summary: Replace an expired or forgotten password (AD-20, AD-21)
+      parameters:
+        - $ref: '#/components/parameters/PlayerId'
+      responses:
+        '200':
+          description: New password, returned only once. The previous one is invalid.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemporaryPassword' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/editions:
+    post:
+      tags: [AdminEditions]
+      operationId: createEdition
+      summary: Create a new annual edition, which becomes active (AD-12, AD-29)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateEditionRequest' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Edition' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /admin/editions/{editionId}/settings:
+    patch:
+      tags: [AdminEditions]
+      operationId: updateEditionSettings
+      summary: Change settings, set the deadline or reopen entry (AD-22 to AD-25)
+      description: Omitted properties stay unchanged. A new deadline must be in the future.
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateEditionSettingsRequest' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Edition' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /admin/editions/{editionId}/rider-import:
+    post:
+      tags: [AdminEditions]
+      operationId: importRiders
+      summary: Import the full rider list from Excel, all or nothing (AD-05, AD-19)
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: All rows imported
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RiderImportResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /admin/editions/{editionId}/stages:
+    get:
+      tags: [AdminResults]
+      operationId: listStageStatuses
+      summary: Calculation status and editability of all stages (UI-05)
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+      responses:
+        '200':
+          description: Statuses for stages 1 to 21
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/StageStatus' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/editions/{editionId}/stages/{stageNumber}:
+    get:
+      tags: [AdminResults]
+      operationId: getStageInput
+      summary: Latest saved input, which may differ from what is published
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+        - $ref: '#/components/parameters/StageNumber'
+      responses:
+        '200':
+          description: Saved input
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedStageInput' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [AdminResults]
+      operationId: saveAndCalculateStage
+      summary: Save and calculate (AD-07 to AD-10, AD-16)
+      description: |
+        Returns 200 once the input is saved, also when the calculation fails;
+        check `status`. Invalid input is rejected and nothing is saved.
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+        - $ref: '#/components/parameters/StageNumber'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StageInput' }
+      responses:
+        '200':
+          description: Input saved
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StageStatus' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /admin/editions/{editionId}/stages/{stageNumber}/calculation:
+    post:
+      tags: [AdminResults]
+      operationId: retryStageCalculation
+      summary: Retry calculation of the saved input (AD-28)
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+        - $ref: '#/components/parameters/StageNumber'
+      responses:
+        '200':
+          description: Retried; check `status`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StageStatus' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /admin/editions/{editionId}/final-results:
+    get:
+      tags: [AdminResults]
+      operationId: getFinalResultsInput
+      summary: Latest saved final input
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+      responses:
+        '200':
+          description: Saved input
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedFinalResults' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [AdminResults]
+      operationId: saveAndCalculateFinalResults
+      summary: Save and calculate the final results (AD-11, AD-17, AD-18, AD-27)
+      parameters:
+        - $ref: '#/components/parameters/EditionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FinalResultsInput' }
+      responses:
+        '200':
+          description: Input saved; check `status`
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SavedFinalResults' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    EditionId:
+      name: editionId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    PlayerId:
+      name: playerId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    StageNumber:
+      name: stageNumber
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1, maximum: 21 }
+
+  responses:
+    BadRequest:
+      description: Validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Not signed in
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Missing the required role
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Not allowed in the current state
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    HealthStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, example: UP }
+
+    ProblemCode:
+      type: string
+      enum:
+        - VALIDATION_FAILED
+        - UNAUTHORIZED
+        - FORBIDDEN
+        - NOT_FOUND
+        - EDITION_READ_ONLY
+        - EDITION_YEAR_NOT_LATER
+        - PREVIOUS_EDITION_NOT_FINISHED
+        - ENTRY_CLOSED
+        - ENTRY_DEADLINE_NOT_SET
+        - ENTRY_INVALID
+        - SETTING_LOCKED
+        - REOPENING_NOT_ALLOWED
+        - RIDER_IMPORT_BLOCKED
+        - RIDER_IMPORT_INVALID
+        - USERNAME_TAKEN
+        - STAGE_LOCKED
+        - FINAL_STAGE_NOT_PUBLISHED
+
+    Problem:
+      type: object
+      required: [code, message]
+      properties:
+        code: { $ref: '#/components/schemas/ProblemCode' }
+        message: { type: string }
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/FieldError' }
+
+    FieldError:
+      type: object
+      required: [message]
+      properties:
+        field: { type: string, description: 'Property path or Excel column' }
+        row: { type: integer, description: Excel row number for import errors }
+        message: { type: string }
+
+    Classification:
+      type: string
+      enum: [GENERAL, POINTS, MOUNTAINS]
+
+    CalculationStatus:
+      type: string
+      enum: [PENDING, FAILED, PUBLISHED]
+
+    NationalityCode:
+      type: string
+      description: IOC country code. Unknown codes are rejected.
+      example: FRA
+      pattern: '^[A-Za-z]{3}$'
+
+    RaceBibNumber:
+      type: integer
+      minimum: 1
+      description: Official rider number used for result input (GR-28).
+
+    Edition:
+      type: object
+      required: [id, year, active, settings]
+      properties:
+        id: { type: string, format: uuid }
+        year: { type: integer }
+        active: { type: boolean }
+        settings: { $ref: '#/components/schemas/EditionSettings' }
+
+    EditionSettings:
+      type: object
+      required:
+        - reserveBudget
+        - position11Nationality
+        - doublePointsStages
+        - entryOpen
+        - teamRulesLocked
+        - doublePointsLocked
+        - reopeningAllowed
+      properties:
+        entryDeadline:
+          type: string
+          format: date-time
+          description: Absent until set. Displayed in Europe/Amsterdam time.
+        reserveBudget: { type: integer, minimum: 0 }
+        position11Nationality: { $ref: '#/components/schemas/NationalityCode' }
+        doublePointsStages:
+          type: array
+          items: { type: integer, minimum: 1, maximum: 21 }
+        entryOpen: { type: boolean }
+        teamRulesLocked: { type: boolean, description: AD-23 }
+        doublePointsLocked: { type: boolean, description: AD-24 }
+        reopeningAllowed: { type: boolean, description: AD-25 }
+
+    CreateEditionRequest:
+      type: object
+      required: [year]
+      properties:
+        year: { type: integer, minimum: 1903, maximum: 9999 }
+
+    UpdateEditionSettingsRequest:
+      type: object
+      properties:
+        entryDeadline: { type: string, format: date-time }
+        reserveBudget: { type: integer, minimum: 0 }
+        position11Nationality: { $ref: '#/components/schemas/NationalityCode' }
+        doublePointsStages:
+          type: array
+          items: { type: integer, minimum: 1, maximum: 21 }
+
+    RiderSort:
+      type: string
+      enum: [GAME_NUMBER, VALUE, NATIONALITY]
+
+    Rider:
+      type: object
+      required: [id, name, gameNumber, raceBibNumber, value, nationality]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        gameNumber: { type: integer, minimum: 1 }
+        raceBibNumber: { $ref: '#/components/schemas/RaceBibNumber' }
+        value: { type: integer, minimum: 2, maximum: 86 }
+        nationality: { $ref: '#/components/schemas/NationalityCode' }
+
+    RiderImportResult:
+      type: object
+      required: [importedCount]
+      properties:
+        importedCount: { type: integer }
+
+    Me:
+      type: object
+      required: [playerId, username, administrator]
+      properties:
+        playerId: { type: string, format: uuid }
+        username: { type: string }
+        administrator: { type: boolean }
+
+    CreatePlayerRequest:
+      type: object
+      required: [username]
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 50
+          pattern: '^[A-Za-z0-9._-]+$'
+
+    PlayerAccount:
+      type: object
+      required: [id, username]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        temporaryPasswordExpiresAt:
+          type: string
+          format: date-time
+          description: Present while a temporary password has not yet been changed.
+
+    TemporaryPassword:
+      type: object
+      required: [playerId, username, password, expiresAt]
+      properties:
+        playerId: { type: string, format: uuid }
+        username: { type: string }
+        password: { type: string }
+        expiresAt: { type: string, format: date-time }
+
+    TeamSelection:
+      type: object
+      required: [position, riderId]
+      properties:
+        position: { type: integer, minimum: 1, maximum: 14 }
+        riderId: { type: string, format: uuid }
+
+    PredictionSelection:
+      type: object
+      required: [classification, place, riderId]
+      properties:
+        classification: { $ref: '#/components/schemas/Classification' }
+        place: { type: integer, minimum: 1, maximum: 5 }
+        riderId: { type: string, format: uuid }
+
+    EntryData:
+      type: object
+      description: Everything optional so that drafts can be incomplete (GR-23).
+      required: [team, predictions]
+      properties:
+        playerName: { type: string, maxLength: 100 }
+        teamName: { type: string, maxLength: 100 }
+        predictedFinisherCount: { type: integer, minimum: 0 }
+        team:
+          type: array
+          maxItems: 14
+          items: { $ref: '#/components/schemas/TeamSelection' }
+        predictions:
+          type: array
+          maxItems: 15
+          items: { $ref: '#/components/schemas/PredictionSelection' }
+
+    MyEntry:
+      type: object
+      required: [editionId, editable, draftViolations, unsubmittedChanges]
+      properties:
+        editionId: { type: string, format: uuid }
+        editable: { type: boolean }
+        draft: { $ref: '#/components/schemas/EntryData' }
+        submitted: { $ref: '#/components/schemas/EntryData' }
+        submittedAt: { type: string, format: date-time }
+        draftViolations:
+          type: array
+          description: What still blocks final submission of the draft.
+          items: { $ref: '#/components/schemas/FieldError' }
+        unsubmittedChanges: { type: boolean }
+
+    Participant:
+      type: object
+      required: [playerId, playerName, teamName]
+      properties:
+        playerId: { type: string, format: uuid }
+        playerName: { type: string }
+        teamName: { type: string }
+
+    Standings:
+      type: object
+      required: [editionId, finalStandings, rows]
+      properties:
+        editionId: { type: string, format: uuid }
+        throughStage:
+          type: integer
+          description: Absent while nothing has been published.
+        finalStandings: { type: boolean }
+        rows:
+          type: array
+          items: { $ref: '#/components/schemas/StandingRow' }
+
+    StandingRow:
+      type: object
+      required: [rank, playerId, playerName, teamName, points]
+      properties:
+        rank: { type: integer, description: 'Shared by tied players (SC-12, SC-13).' }
+        playerId: { type: string, format: uuid }
+        playerName: { type: string }
+        teamName: { type: string }
+        points: { type: integer, description: May be negative. }
+
+    PlayerDetail:
+      type: object
+      required: [participant, totalPoints, stages, predictionPoints]
+      properties:
+        participant: { $ref: '#/components/schemas/Participant' }
+        entry:
+          $ref: '#/components/schemas/PublicEntry'
+        totalPoints: { type: integer }
+        rank: { type: integer }
+        stages:
+          type: array
+          items: { $ref: '#/components/schemas/StageHistory' }
+        predictionPoints:
+          type: array
+          items: { $ref: '#/components/schemas/PredictionPoints' }
+
+    PublicEntry:
+      type: object
+      description: The accepted submission. Absent before the deadline is first reached.
+      required: [predictedFinisherCount, team, predictions]
+      properties:
+        predictedFinisherCount: { type: integer }
+        team:
+          type: array
+          items: { $ref: '#/components/schemas/TeamMember' }
+        predictions:
+          type: array
+          items: { $ref: '#/components/schemas/PredictedRider' }
+
+    TeamMember:
+      type: object
+      required: [position, rider]
+      properties:
+        position: { type: integer }
+        rider: { $ref: '#/components/schemas/Rider' }
+
+    PredictedRider:
+      type: object
+      required: [classification, place, rider]
+      properties:
+        classification: { $ref: '#/components/schemas/Classification' }
+        place: { type: integer }
+        rider: { $ref: '#/components/schemas/Rider' }
+
+    StageHistory:
+      type: object
+      required: [stageNumber, points, cumulativePoints, substitutions, riderPoints]
+      properties:
+        stageNumber: { type: integer }
+        points: { type: integer }
+        cumulativePoints: { type: integer }
+        substitutions:
+          type: array
+          items: { $ref: '#/components/schemas/Substitution' }
+        riderPoints:
+          type: array
+          items: { $ref: '#/components/schemas/RiderPoints' }
+
+    Substitution:
+      type: object
+      required: [position, withdrawn, replacement, scoresFromStage]
+      properties:
+        position: { type: integer }
+        withdrawn: { $ref: '#/components/schemas/Rider' }
+        replacement: { $ref: '#/components/schemas/Rider' }
+        scoresFromStage: { type: integer }
+
+    ScoringRule:
+      type: string
+      enum:
+        - STAGE_PLACING
+        - POSITION_BONUS
+        - YELLOW_JERSEY
+        - WHITE_JERSEY
+        - GREEN_JERSEY
+        - POLKA_DOT_JERSEY
+        - MOST_COMBATIVE
+        - WITHDRAWAL
+        - KLUNS_PLACING
+        - KLUNS_LAST_FIVE
+        - KLUNS_WITHDRAWAL
+
+    RiderPoints:
+      type: object
+      required: [position, rider, rule, points]
+      properties:
+        position: { type: integer }
+        rider: { $ref: '#/components/schemas/Rider' }
+        rule: { $ref: '#/components/schemas/ScoringRule' }
+        points: { type: integer }
+
+    PredictionPoints:
+      type: object
+      required: [classification, predictedPlace, rider, basePoints, exactPlaceBonus]
+      properties:
+        classification: { $ref: '#/components/schemas/Classification' }
+        predictedPlace: { type: integer }
+        rider: { $ref: '#/components/schemas/Rider' }
+        basePoints: { type: integer }
+        exactPlaceBonus: { type: integer }
+
+    StageInput:
+      type: object
+      description: Riders are identified by official race bib number only (GR-28).
+      required:
+        - finishers
+        - lastFinishers
+        - yellowJersey
+        - greenJersey
+        - polkaDotJersey
+        - whiteJersey
+        - withdrawals
+      properties:
+        finishers:
+          type: array
+          description: Stage places 1 to 20, in order. Duplicates are rejected, here and in the other rider lists.
+          minItems: 20
+          maxItems: 20
+          items: { $ref: '#/components/schemas/RaceBibNumber' }
+        lastFinishers:
+          type: array
+          description: Last five, starting with the very last rider.
+          minItems: 5
+          maxItems: 5
+          items: { $ref: '#/components/schemas/RaceBibNumber' }
+        yellowJersey: { $ref: '#/components/schemas/RaceBibNumber' }
+        greenJersey: { $ref: '#/components/schemas/RaceBibNumber' }
+        polkaDotJersey: { $ref: '#/components/schemas/RaceBibNumber' }
+        whiteJersey: { $ref: '#/components/schemas/RaceBibNumber' }
+        mostCombative: { $ref: '#/components/schemas/RaceBibNumber' }
+        withdrawals:
+          type: array
+          items: { $ref: '#/components/schemas/RaceBibNumber' }
+
+    StageStatus:
+      type: object
+      required: [stageNumber, doublePoints, editable]
+      properties:
+        stageNumber: { type: integer }
+        doublePoints: { type: boolean }
+        editable: { type: boolean, description: 'Whether input can be saved now (AD-10, AD-16).' }
+        status:
+          $ref: '#/components/schemas/CalculationStatus'
+
+    SavedStageInput:
+      type: object
+      required: [stage, input, savedAt]
+      properties:
+        stage: { $ref: '#/components/schemas/StageStatus' }
+        input: { $ref: '#/components/schemas/StageInput' }
+        savedAt: { type: string, format: date-time }
+
+    PublishedStageResult:
+      type: object
+      required: [stageNumber, doublePoints, result]
+      properties:
+        stageNumber: { type: integer }
+        doublePoints: { type: boolean }
+        result: { $ref: '#/components/schemas/StageInput' }
+
+    FinalResultsInput:
+      type: object
+      required: [general, points, mountains, finisherCount]
+      properties:
+        general: { $ref: '#/components/schemas/TopFive' }
+        points: { $ref: '#/components/schemas/TopFive' }
+        mountains: { $ref: '#/components/schemas/TopFive' }
+        finisherCount: { type: integer, minimum: 0 }
+
+    TopFive:
+      type: array
+      minItems: 5
+      maxItems: 5
+      items: { $ref: '#/components/schemas/RaceBibNumber' }
+
+    SavedFinalResults:
+      type: object
+      required: [input, status, savedAt]
+      properties:
+        input: { $ref: '#/components/schemas/FinalResultsInput' }
+        status: { $ref: '#/components/schemas/CalculationStatus' }
+        savedAt: { type: string, format: date-time }
+
+    PublishedFinalResults:
+      type: object
+      required: [result]
+      properties:
+        result: { $ref: '#/components/schemas/FinalResultsInput' }

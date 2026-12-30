@@ -1,0 +1,9 @@
+databaseChangeLog:
+  - include:
+      file: db/changelog/001-editions-and-riders.yaml
+  - include:
+      file: db/changelog/002-players-and-entries.yaml
+  - include:
+      file: db/changelog/003-stage-results.yaml
+  - include:
+      file: db/changelog/004-results-and-scores.yaml

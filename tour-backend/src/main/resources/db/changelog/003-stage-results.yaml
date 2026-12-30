@@ -1,0 +1,13 @@
+databaseChangeLog:
+  # Only what the edition rules need for now; the entered results follow with scoring.
+  - changeSet:
+      id: 003-create-stage-result
+      author: tour
+      changes:
+        - createTable:
+            tableName: stage_result
+            columns:
+              - column: { name: edition_id, type: uuid, constraints: { primaryKey: true, nullable: false, foreignKeyName: fk_stage_edition, references: edition(id) } }
+              - column: { name: stage_number, type: int, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: status, type: varchar(10), constraints: { nullable: false } }
+              - column: { name: saved_at, type: timestamp with time zone, constraints: { nullable: false } }

@@ -1,0 +1,71 @@
+databaseChangeLog:
+  # SAVED holds the administrator's latest input, PUBLISHED the input behind the visible outcome.
+  # They differ while a correction has not been calculated successfully (AD-09, AD-10).
+  - changeSet:
+      id: 004-create-stage-result-rider
+      author: tour
+      changes:
+        - createTable:
+            tableName: stage_result_rider
+            columns:
+              - column: { name: edition_id, type: uuid, constraints: { primaryKey: true, nullable: false, foreignKeyName: fk_result_rider_edition, references: edition(id) } }
+              - column: { name: stage_number, type: int, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: input_version, type: varchar(10), constraints: { primaryKey: true, nullable: false } }
+              - column: { name: category, type: varchar(20), constraints: { primaryKey: true, nullable: false } }
+              - column: { name: place, type: int, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: rider_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_result_rider_rider, references: rider(id) } }
+
+  - changeSet:
+      id: 004-create-stage-outcome
+      author: tour
+      changes:
+        - createTable:
+            tableName: score_line
+            columns:
+              - column: { name: edition_id, type: uuid, constraints: { primaryKey: true, nullable: false, foreignKeyName: fk_score_edition, references: edition(id) } }
+              - column: { name: stage_number, type: int, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: player_id, type: uuid, constraints: { primaryKey: true, nullable: false, foreignKeyName: fk_score_player, references: player(id) } }
+              - column: { name: team_position, type: int, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: scoring_rule, type: varchar(20), constraints: { primaryKey: true, nullable: false } }
+              - column: { name: rider_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_score_rider, references: rider(id) } }
+              - column: { name: points, type: int, constraints: { nullable: false } }
+        - createTable:
+            tableName: applied_substitution
+            columns:
+              - column: { name: edition_id, type: uuid, constraints: { primaryKey: true, nullable: false, foreignKeyName: fk_substitution_edition, references: edition(id) } }
+              - column: { name: stage_number, type: int, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: player_id, type: uuid, constraints: { primaryKey: true, nullable: false, foreignKeyName: fk_substitution_player, references: player(id) } }
+              - column: { name: team_position, type: int, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: withdrawn_rider_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_substitution_withdrawn, references: rider(id) } }
+              - column: { name: replacement_rider_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_substitution_replacement, references: rider(id) } }
+
+  - changeSet:
+      id: 004-create-final-result
+      author: tour
+      changes:
+        - createTable:
+            tableName: final_result
+            columns:
+              - column: { name: edition_id, type: uuid, constraints: { primaryKey: true, nullable: false, foreignKeyName: fk_final_edition, references: edition(id) } }
+              - column: { name: status, type: varchar(10), constraints: { nullable: false } }
+              - column: { name: saved_at, type: timestamp with time zone, constraints: { nullable: false } }
+              - column: { name: finisher_count, type: int, constraints: { nullable: false } }
+              - column: { name: published_finisher_count, type: int }
+        - createTable:
+            tableName: final_result_rider
+            columns:
+              - column: { name: edition_id, type: uuid, constraints: { primaryKey: true, nullable: false, foreignKeyName: fk_final_rider_edition, references: edition(id) } }
+              - column: { name: input_version, type: varchar(10), constraints: { primaryKey: true, nullable: false } }
+              - column: { name: classification, type: varchar(10), constraints: { primaryKey: true, nullable: false } }
+              - column: { name: place, type: int, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: rider_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_final_rider_rider, references: rider(id) } }
+        - createTable:
+            tableName: prediction_score
+            columns:
+              - column: { name: edition_id, type: uuid, constraints: { primaryKey: true, nullable: false, foreignKeyName: fk_prediction_score_edition, references: edition(id) } }
+              - column: { name: player_id, type: uuid, constraints: { primaryKey: true, nullable: false, foreignKeyName: fk_prediction_score_player, references: player(id) } }
+              - column: { name: classification, type: varchar(10), constraints: { primaryKey: true, nullable: false } }
+              - column: { name: place, type: int, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: rider_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_prediction_score_rider, references: rider(id) } }
+              - column: { name: base_points, type: int, constraints: { nullable: false } }
+              - column: { name: exact_place_bonus, type: int, constraints: { nullable: false } }

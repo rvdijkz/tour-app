@@ -1,0 +1,20 @@
+package com.rvdijkz.tour.domain;
+
+/** Names match the ProblemCode values in the OpenAPI spec. */
+public enum ErrorCode {
+    VALIDATION_FAILED,
+    NOT_FOUND,
+    FORBIDDEN,
+    ENTRY_CLOSED,
+    ENTRY_DEADLINE_NOT_SET,
+    ENTRY_INVALID,
+    EDITION_READ_ONLY,
+    EDITION_YEAR_NOT_LATER,
+    PREVIOUS_EDITION_NOT_FINISHED,
+    SETTING_LOCKED,
+    REOPENING_NOT_ALLOWED,
+    RIDER_IMPORT_BLOCKED,
+    RIDER_IMPORT_INVALID,
+    STAGE_LOCKED,
+    FINAL_STAGE_NOT_PUBLISHED
+}

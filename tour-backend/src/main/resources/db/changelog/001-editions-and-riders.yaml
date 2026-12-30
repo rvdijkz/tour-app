@@ -1,0 +1,64 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-create-edition
+      author: tour
+      changes:
+        - createTable:
+            tableName: edition
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true } }
+              # "year" is a reserved word in some databases
+              - column: { name: edition_year, type: int, constraints: { nullable: false, unique: true, uniqueConstraintName: uq_edition_year } }
+              - column: { name: entry_deadline, type: timestamp with time zone }
+              # Set when a passed deadline is replaced, so entries stay public and locks stay in place (AD-24, UI-12)
+              - column: { name: first_closed_at, type: timestamp with time zone }
+              - column: { name: reserve_budget, type: int, constraints: { nullable: false } }
+              - column: { name: position11_nationality, type: varchar(3), constraints: { nullable: false } }
+              - column: { name: team_saved, type: boolean, defaultValueBoolean: false, constraints: { nullable: false } }
+              - column: { name: prediction_saved, type: boolean, defaultValueBoolean: false, constraints: { nullable: false } }
+        - createTable:
+            tableName: edition_double_points_stage
+            columns:
+              - column: { name: edition_id, type: uuid, constraints: { primaryKey: true, nullable: false, foreignKeyName: fk_double_points_edition, references: edition(id) } }
+              - column: { name: stage_number, type: int, constraints: { primaryKey: true, nullable: false } }
+
+  - changeSet:
+      id: 001-create-rider
+      author: tour
+      changes:
+        - createTable:
+            tableName: rider
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true } }
+              - column: { name: edition_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_rider_edition, references: edition(id) } }
+              - column: { name: name, type: varchar(200), constraints: { nullable: false } }
+              - column: { name: game_number, type: int, constraints: { nullable: false } }
+              - column: { name: race_bib_number, type: int, constraints: { nullable: false } }
+              - column: { name: rider_value, type: int, constraints: { nullable: false } }
+              - column: { name: nationality, type: varchar(3), constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: rider
+            columnNames: edition_id, game_number
+            constraintName: uq_rider_game_number
+        - sql:
+            sql: ALTER TABLE rider ADD CONSTRAINT ck_rider_value CHECK (rider_value BETWEEN 2 AND 86)
+
+  # Race bib numbers are renumbered directly in the database (AD-06). Deferring the check
+  # allows riders to swap numbers within one transaction.
+  - changeSet:
+      id: 001-unique-race-bib-postgresql
+      author: tour
+      dbms: postgresql
+      changes:
+        - sql:
+            sql: ALTER TABLE rider ADD CONSTRAINT uq_rider_race_bib UNIQUE (edition_id, race_bib_number) DEFERRABLE INITIALLY DEFERRED
+
+  - changeSet:
+      id: 001-unique-race-bib-h2
+      author: tour
+      dbms: h2
+      changes:
+        - addUniqueConstraint:
+            tableName: rider
+            columnNames: edition_id, race_bib_number
+            constraintName: uq_rider_race_bib

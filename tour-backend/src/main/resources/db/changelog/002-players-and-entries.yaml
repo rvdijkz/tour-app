@@ -1,0 +1,56 @@
+databaseChangeLog:
+  - changeSet:
+      id: 002-create-player
+      author: tour
+      changes:
+        - createTable:
+            tableName: player
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true } }
+              - column: { name: username, type: varchar(50), constraints: { nullable: false, unique: true, uniqueConstraintName: uq_player_username } }
+              # Subject of the identity provider account; passwords are never stored here
+              - column: { name: identity_subject, type: varchar(255), constraints: { unique: true, uniqueConstraintName: uq_player_identity_subject } }
+              - column: { name: temporary_password_expires_at, type: timestamp with time zone }
+
+  # One DRAFT and one SUBMITTED version per player and edition, so that editing a draft
+  # never touches the accepted submission (GR-26).
+  - changeSet:
+      id: 002-create-entry
+      author: tour
+      changes:
+        - createTable:
+            tableName: entry_version
+            columns:
+              - column: { name: id, type: uuid, constraints: { primaryKey: true } }
+              - column: { name: edition_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_entry_edition, references: edition(id) } }
+              - column: { name: player_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_entry_player, references: player(id) } }
+              - column: { name: kind, type: varchar(10), constraints: { nullable: false } }
+              - column: { name: player_name, type: varchar(100) }
+              - column: { name: team_name, type: varchar(100) }
+              - column: { name: predicted_finisher_count, type: int }
+              - column: { name: saved_at, type: timestamp with time zone, constraints: { nullable: false } }
+        - addUniqueConstraint:
+            tableName: entry_version
+            columnNames: edition_id, player_id, kind
+            constraintName: uq_entry_version
+        - createTable:
+            tableName: entry_team_rider
+            columns:
+              - column: { name: entry_version_id, type: uuid, constraints: { primaryKey: true, nullable: false, foreignKeyName: fk_team_entry, references: entry_version(id), deleteCascade: true } }
+              - column: { name: team_position, type: int, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: rider_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_team_rider, references: rider(id) } }
+        - addUniqueConstraint:
+            tableName: entry_team_rider
+            columnNames: entry_version_id, rider_id
+            constraintName: uq_team_rider
+        - createTable:
+            tableName: entry_prediction
+            columns:
+              - column: { name: entry_version_id, type: uuid, constraints: { primaryKey: true, nullable: false, foreignKeyName: fk_prediction_entry, references: entry_version(id), deleteCascade: true } }
+              - column: { name: classification, type: varchar(10), constraints: { primaryKey: true, nullable: false } }
+              - column: { name: place, type: int, constraints: { primaryKey: true, nullable: false } }
+              - column: { name: rider_id, type: uuid, constraints: { nullable: false, foreignKeyName: fk_prediction_rider, references: rider(id) } }
+        - addUniqueConstraint:
+            tableName: entry_prediction
+            columnNames: entry_version_id, classification, rider_id
+            constraintName: uq_prediction_rider
