@@ -4,7 +4,7 @@
  * Every function accepts an AbortSignal, so that a request can be cancelled when the user
  * leaves the page before the answer has arrived.
  */
-import { ApiError, requestJson } from "./httpClient";
+import { nullWhenNotFound, requestJson } from "./httpClient";
 import type {
   Edition,
   FinalResults,
@@ -15,10 +15,12 @@ import type {
   Standings
 } from "./types";
 
-const HTTP_NOT_FOUND = 404;
-
 export function listEditions(signal?: AbortSignal): Promise<Edition[]> {
   return requestJson("/editions", { signal });
+}
+
+export function getEdition(editionId: string, signal?: AbortSignal): Promise<Edition> {
+  return requestJson(`/editions/${editionId}`, { signal });
 }
 
 export function listRiders(editionId: string, signal?: AbortSignal): Promise<Rider[]> {
@@ -54,15 +56,4 @@ export async function getFinalResults(editionId: string, signal?: AbortSignal): 
     requestJson<{ result: FinalResults }>(`/editions/${editionId}/final-results`, { signal })
   );
   return published?.result ?? null;
-}
-
-async function nullWhenNotFound<T>(request: Promise<T>): Promise<T | null> {
-  try {
-    return await request;
-  } catch (error) {
-    if (error instanceof ApiError && error.status === HTTP_NOT_FOUND) {
-      return null;
-    }
-    throw error;
-  }
 }

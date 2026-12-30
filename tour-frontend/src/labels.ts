@@ -1,5 +1,5 @@
 /** Texts for codes used by the API, kept in one place so every page uses the same words. */
-import type { Classification, ScoringRule } from "./api/types";
+import type { CalculationStatus, Classification, ScoringRule } from "./api/types";
 
 /** In the order in which they are shown. */
 export const CLASSIFICATIONS: Classification[] = ["GENERAL", "POINTS", "MOUNTAINS"];
@@ -24,6 +24,14 @@ export const SCORING_RULE_LABELS: Record<ScoringRule, string> = {
   KLUNS_LAST_FIVE: "Kluns in the last five",
   KLUNS_WITHDRAWAL: "Kluns withdrew"
 };
+
+export const STATUS_LABELS: Record<CalculationStatus, string> = {
+  PENDING: "saved, not calculated yet",
+  FAILED: "saved, calculation failed",
+  PUBLISHED: "published"
+};
+
+export const FINAL_STAGE = 21;
 
 export const NATIONALITY_POSITION = 11;
 const RESERVE_1_POSITION = 12;

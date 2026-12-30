@@ -1,8 +1,7 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import App from "./App";
 import type { Edition, PlayerDetail, Rider } from "./api/types";
+import { renderAt } from "./test/renderAt";
 
 const settings: Edition["settings"] = {
   entryDeadline: "2027-07-03T10:00:00Z",
@@ -54,15 +53,6 @@ const detail: PlayerDetail = {
 
 /** Responses by path; tests add or replace what they need. Any other path answers with a 404. */
 let responses: Record<string, unknown>;
-
-/** MemoryRouter keeps the URL in memory, so each test can start on any page. */
-function renderAt(path: string) {
-  render(
-    <MemoryRouter initialEntries={[path]}>
-      <App />
-    </MemoryRouter>
-  );
-}
 
 beforeEach(() => {
   vi.restoreAllMocks();

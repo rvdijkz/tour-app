@@ -1,8 +1,7 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import App from "../App";
 import type { Edition, EntryData, MyEntry, Rider } from "../api/types";
+import { renderAt } from "../test/renderAt";
 
 const edition: Edition = {
   id: "e1",
@@ -54,6 +53,7 @@ beforeEach(() => {
       return respond(path, body);
     }
     const answers: Record<string, unknown> = {
+      "/me": { playerId: "p1", username: "rob", administrator: false },
       "/editions": [edition],
       "/editions/e1/riders": riders,
       "/me/editions/e1/entry": entry
@@ -63,11 +63,7 @@ beforeEach(() => {
 });
 
 async function openForm() {
-  render(
-    <MemoryRouter initialEntries={["/2027/entry"]}>
-      <App />
-    </MemoryRouter>
-  );
+  renderAt("/2027/entry");
   await screen.findByLabelText("Position 1");
 }
 
@@ -177,5 +173,26 @@ describe("EntryPage", () => {
     expect(screen.getByLabelText<HTMLInputElement>("Team name").value).toBe("Version A");
     expect(screen.getByLabelText("Team name").matches(":disabled")).toBe(true);
     expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull();
+  });
+
+  it("asks for confirmation before leaving with unsaved changes", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await openForm();
+    choose("Team name", "Yellow Train");
+
+    fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText<HTMLInputElement>("Team name").value).toBe("Yellow Train");
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeDefined();
+  });
+
+  it("hides the administration pages from players", async () => {
+    renderAt("/2027/admin/setup");
+
+    expect(await screen.findByText("Only an administrator can use this page.")).toBeDefined();
+    expect(screen.queryByRole("link", { name: "Set up edition" })).toBeNull();
   });
 });

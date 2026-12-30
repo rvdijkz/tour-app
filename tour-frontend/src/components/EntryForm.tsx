@@ -1,12 +1,14 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router";
 import { saveDraft, submitEntry } from "../api/entryApi";
-import { ApiError } from "../api/httpClient";
-import type { Edition, MyEntry, Problem, Rider } from "../api/types";
+import type { Edition, MyEntry, Rider } from "../api/types";
 import { isSameForm, toEntryData, toFormValues } from "../entryForm";
 import type { EntryFormValues } from "../entryForm";
+import { useSubmit } from "../hooks/useSubmit";
+import { useUnsavedWarning } from "../hooks/useUnsavedWarning";
 import { formatDutchTime } from "../labels";
+import { FeedbackMessage } from "./FeedbackMessage";
 import { PredictionFields } from "./PredictionFields";
 import { TeamFields } from "./TeamFields";
 
@@ -18,9 +20,6 @@ interface EntryFormProps {
   /** The entry as it was when the page was opened */
   initialEntry: MyEntry;
 }
-
-/** The outcome of the last click on one of the buttons. */
-type Feedback = { type: "success"; message: string } | { type: "error"; message: string; errors: Problem["errors"] };
 
 /**
  * Form for the player's own entry.
@@ -36,52 +35,32 @@ export function EntryForm({ edition, riders, initialEntry }: EntryFormProps) {
   const [values, setValues] = useState(() =>
     toFormValues(initialEntry.editable ? initialEntry.draft : (initialEntry.submitted ?? initialEntry.draft))
   );
-  const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const { submitting: saving, feedback, submit, clearFeedback } = useSubmit();
 
   const unsaved = entry.editable && !isSameForm(values, toFormValues(entry.draft));
 
-  // Closing the tab is outside React, so the browser has to be told to ask for confirmation.
-  // The effect runs again when `unsaved` changes, and the cleanup removes the old listener.
-  useEffect(() => {
-    if (!unsaved) {
-      return;
-    }
-    const askConfirmation = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", askConfirmation);
-    return () => window.removeEventListener("beforeunload", askConfirmation);
-  }, [unsaved]);
+  useUnsavedWarning(unsaved);
 
   function change(changed: Partial<EntryFormValues>) {
     // Passing a function gives the most recent state, even if several changes follow quickly.
     setValues((current) => ({ ...current, ...changed }));
-    setFeedback(null);
+    clearFeedback();
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
     // Without this, the browser would reload the page to send the form itself.
     event.preventDefault();
     // Both buttons send the form; the submitter tells which one was used.
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
     const submitting = submitter instanceof HTMLButtonElement && submitter.value === SUBMIT_ACTION;
 
-    setSaving(true);
-    setFeedback(null);
-    try {
+    void submit(async () => {
       const send = submitting ? submitEntry : saveDraft;
       const saved = await send(edition.id, toEntryData(values));
       setEntry(saved);
       setValues(toFormValues(saved.draft));
-      setFeedback({ type: "success", message: submitting ? "Your entry has been submitted." : "Draft saved." });
-    } catch (error) {
-      setFeedback({
-        type: "error",
-        message: error instanceof ApiError ? error.message : "The server could not be reached. Nothing was saved.",
-        errors: error instanceof ApiError ? error.details?.errors : undefined
-      });
-    } finally {
-      setSaving(false);
-    }
+      return { type: "success", message: submitting ? "Your entry has been submitted." : "Draft saved." };
+    });
   }
 
   return (
@@ -147,17 +126,7 @@ export function EntryForm({ edition, riders, initialEntry }: EntryFormProps) {
         )}
       </fieldset>
 
-      {feedback?.type === "success" && <p role="status">{feedback.message}</p>}
-      {feedback?.type === "error" && (
-        <div role="alert" className="error">
-          <p>{feedback.message}</p>
-          <ul>
-            {feedback.errors?.map((error, index) => (
-              <li key={index}>{error.message}</li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <FeedbackMessage feedback={feedback} />
       {entry.editable && !unsaved && feedback?.type !== "error" && entry.draftViolations.length > 0 && (
         <section>
           <h3>Needed before you can submit</h3>

@@ -37,7 +37,7 @@ nav {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem;
-  margin: 0.5rem 0 1rem;
+  margin: 0.5rem 0;
 }
 
 nav a {
@@ -165,7 +165,7 @@ li select {
   margin-top: 1.5rem;
 }
 
-.actions button {
+button:not(.sort) {
   padding: 0.5rem 1rem;
   border: 1px solid var(--muted);
   border-radius: 4px;
@@ -175,13 +175,56 @@ li select {
   cursor: pointer;
 }
 
-.actions button.primary {
+button.primary:not(.sort) {
   border-color: var(--accent);
   background: var(--accent);
   font-weight: 600;
 }
 
-.actions button:disabled {
+button:disabled {
   opacity: 0.6;
   cursor: default;
+}
+
+.actions input {
+  width: auto;
+}
+
+.rider-number {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+
+.rider-number span {
+  width: 8rem;
+}
+
+.rider-number input {
+  width: 5rem;
+}
+
+small {
+  color: var(--muted);
+}
+
+.checkboxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.checkboxes label {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.checkboxes input {
+  width: auto;
+}
+
+legend {
+  margin-top: 1rem;
 }

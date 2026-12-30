@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter } from "react-router";
+import { createBrowserRouter } from "react-router";
+import { RouterProvider } from "react-router/dom";
 import App from "./App";
 import "./styles.css";
 
@@ -9,10 +10,12 @@ if (!rootElement) {
   throw new Error("Root element not found in DOM");
 }
 
+// A "data router", because only that kind can stop navigation when there are unsaved changes.
+// It hands every URL to App, which contains the actual routes.
+const router = createBrowserRouter([{ path: "*", element: <App /> }]);
+
 ReactDOM.createRoot(rootElement).render(
   <React.StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
+    <RouterProvider router={router} />
   </React.StrictMode>
 );

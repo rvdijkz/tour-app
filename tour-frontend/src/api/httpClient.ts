@@ -129,3 +129,17 @@ export async function requestJson<T>(
 
   return response.json() as Promise<T>;
 }
+
+const HTTP_NOT_FOUND = 404;
+
+/** For data that may not exist yet: turns a 404 into null and passes on every other error. */
+export async function nullWhenNotFound<T>(request: Promise<T>): Promise<T | null> {
+  try {
+    return await request;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === HTTP_NOT_FOUND) {
+      return null;
+    }
+    throw error;
+  }
+}
