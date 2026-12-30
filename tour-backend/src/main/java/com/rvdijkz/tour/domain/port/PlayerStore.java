@@ -9,5 +9,6 @@ public interface PlayerStore {
 
     Optional<Player> findByIdentitySubject(String subject);
 
-    Player create(String username);
+    /** Safe when several requests ask for the same new player at once. */
+    Player findOrCreate(String username);
 }

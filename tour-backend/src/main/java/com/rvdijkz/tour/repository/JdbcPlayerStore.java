@@ -29,10 +29,13 @@ class JdbcPlayerStore implements PlayerStore {
     }
 
     @Override
-    public Player create(String username) {
-        Player player = new Player(UUID.randomUUID(), username);
-        jdbcTemplate.update("INSERT INTO player (id, username) VALUES (?, ?)", player.id(), username);
-        return player;
+    public Player findOrCreate(String username) {
+        return findByUsername(username).orElseGet(() -> {
+            jdbcTemplate.update("INSERT INTO player (id, username) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                UUID.randomUUID(), username);
+            // Read back, because another request may have created the player first
+            return findByUsername(username).orElseThrow();
+        });
     }
 
     private Optional<Player> findOne(String query, String argument) {

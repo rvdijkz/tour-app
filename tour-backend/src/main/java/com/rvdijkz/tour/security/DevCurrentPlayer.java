@@ -22,7 +22,7 @@ class DevCurrentPlayer implements CurrentPlayer {
 
     @Override
     public Player get() {
-        return players.findByUsername(username).orElseGet(() -> players.create(username));
+        return players.findOrCreate(username);
     }
 
     @Override
