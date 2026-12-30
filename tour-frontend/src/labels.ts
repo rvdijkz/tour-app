@@ -25,7 +25,7 @@ export const SCORING_RULE_LABELS: Record<ScoringRule, string> = {
   KLUNS_WITHDRAWAL: "Kluns withdrew"
 };
 
-const NATIONALITY_POSITION = 11;
+export const NATIONALITY_POSITION = 11;
 const RESERVE_1_POSITION = 12;
 const RESERVE_2_POSITION = 13;
 const KLUNS_POSITION = 14;
@@ -46,13 +46,13 @@ export function positionRole(position: number): string {
   }
 }
 
-const deadlineFormat = new Intl.DateTimeFormat("en-GB", {
+const dutchTimeFormat = new Intl.DateTimeFormat("en-GB", {
   dateStyle: "full",
   timeStyle: "short",
   timeZone: "Europe/Amsterdam"
 });
 
 /** Always Dutch time, whatever the time zone of the visitor (GR-03). */
-export function formatDeadline(deadline: string): string {
-  return `${deadlineFormat.format(new Date(deadline))} (Dutch time)`;
+export function formatDutchTime(instant: string): string {
+  return `${dutchTimeFormat.format(new Date(instant))} (Dutch time)`;
 }

@@ -124,3 +124,64 @@ dd {
 .error {
   color: #b42318;
 }
+
+fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.35rem;
+  font: inherit;
+}
+
+td select,
+li select {
+  width: 100%;
+  max-width: 24rem;
+}
+
+.notice {
+  margin-bottom: 1rem;
+  padding: 0.5rem 1rem;
+  border-left: 4px solid var(--accent);
+  background: #f5f7fa;
+}
+
+.notice p {
+  margin: 0.25rem 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
+
+.actions button {
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  background: white;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.actions button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  font-weight: 600;
+}
+
+.actions button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

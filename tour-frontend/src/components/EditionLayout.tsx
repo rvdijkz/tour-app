@@ -9,6 +9,7 @@ interface EditionLayoutProps {
 
 const PAGES = [
   { path: "standings", label: "Standings" },
+  { path: "entry", label: "My entry" },
   { path: "results", label: "Results" },
   { path: "riders", label: "Riders" },
   { path: "settings", label: "Settings" }

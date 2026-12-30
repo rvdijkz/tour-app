@@ -3,6 +3,7 @@ import { listEditions } from "./api/editionsApi";
 import { AsyncContent } from "./components/AsyncContent";
 import { EditionLayout } from "./components/EditionLayout";
 import { useApiData } from "./hooks/useApiData";
+import { EntryPage } from "./pages/EntryPage";
 import { PlayerPage } from "./pages/PlayerPage";
 import { ResultsPage } from "./pages/ResultsPage";
 import { RidersPage } from "./pages/RidersPage";
@@ -33,6 +34,7 @@ export default function App() {
               <Route index element={<Navigate to="standings" replace />} />
               <Route path="standings" element={<StandingsPage />} />
               <Route path="players/:playerId" element={<PlayerPage />} />
+              <Route path="entry" element={<EntryPage />} />
               <Route path="results" element={<ResultsPage />} />
               <Route path="riders" element={<RidersPage />} />
               <Route path="settings" element={<SettingsPage />} />

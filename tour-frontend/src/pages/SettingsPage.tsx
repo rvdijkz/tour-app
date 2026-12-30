@@ -1,5 +1,5 @@
 import { useEdition } from "../hooks/useEdition";
-import { formatDeadline } from "../labels";
+import { formatDutchTime } from "../labels";
 
 /** Read-only settings of the edition. No request is needed: the layout already has them. */
 export function SettingsPage() {
@@ -11,7 +11,7 @@ export function SettingsPage() {
       <h2>Settings</h2>
       <dl>
         <dt>Entry deadline</dt>
-        <dd>{entryDeadline ? formatDeadline(entryDeadline) : "Not set yet"}</dd>
+        <dd>{entryDeadline ? formatDutchTime(entryDeadline) : "Not set yet"}</dd>
         <dt>Budget for the two reserves</dt>
         <dd>{settings.reserveBudget}</dd>
         <dt>Nationality for position 11</dt>

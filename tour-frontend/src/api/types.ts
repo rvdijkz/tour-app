@@ -8,7 +8,9 @@ type Schemas = components["schemas"];
 
 export type Classification = Schemas["Classification"];
 export type Edition = Schemas["Edition"];
+export type EntryData = Schemas["EntryData"];
 export type FinalResults = Schemas["FinalResultsInput"];
+export type MyEntry = Schemas["MyEntry"];
 export type Participant = Schemas["Participant"];
 export type PlayerDetail = Schemas["PlayerDetail"];
 export type Problem = Schemas["Problem"];
