@@ -1,91 +1,47 @@
-import React, { useState, useEffect } from "react";
-import { requestJson } from "./api/httpClient";
-
-import type { HealthStatus } from "./api/types";
+import { Navigate, Route, Routes } from "react-router";
+import { listEditions } from "./api/editionsApi";
+import { AsyncContent } from "./components/AsyncContent";
+import { EditionLayout } from "./components/EditionLayout";
+import { useApiData } from "./hooks/useApiData";
+import { PlayerPage } from "./pages/PlayerPage";
+import { ResultsPage } from "./pages/ResultsPage";
+import { RidersPage } from "./pages/RidersPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { StandingsPage } from "./pages/StandingsPage";
 
 /**
- * App Component
+ * Root component: loads the editions once and decides which page belongs to the URL.
  *
- * Serves as the root UI container for the Tour de France pool application.
- *
- * Architectural decisions:
- * - Uses functional component paradigm with React Hooks (`useState`, `useEffect`).
- * - Manages local asynchronous state for backend connectivity status.
- * - Displays a clear loading, connected, or error indicator to confirm frontend-backend communication.
+ * The routes are nested, so `EditionLayout` stays on screen while only the page inside it is
+ * replaced. The router itself is added in `main.tsx`, which lets tests use their own.
  */
-export const App: React.FC = () => {
-  /**
-   * Status state holds the current backend health status string or null while fetching.
-   * `useState` is used here because this state is purely local to the dashboard header.
-   */
-  const [backendStatus, setBackendStatus] = useState<string | null>(null);
-
-  /**
-   * Error state holds any communication error message if the backend cannot be reached.
-   */
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  /**
-   * Fetch backend health status on initial component mount.
-   *
-   * How React handles this `useEffect`:
-   * - The empty dependency array `[]` tells React to execute this effect function exactly once
-   *   after the component has mounted to the DOM.
-   * - It avoids infinite re-render loops that would occur if state updates were called directly
-   *   in the component render body.
-   */
-  useEffect(() => {
-    let isMounted = true;
-
-    async function checkBackendHealth() {
-      try {
-        const response = await requestJson<HealthStatus>("/health");
-        // Only update state if the component is still mounted to prevent memory leaks
-        if (isMounted) {
-          setBackendStatus(response.status);
-          setErrorMessage(null);
-        }
-      } catch (err) {
-        if (isMounted) {
-          setErrorMessage(err instanceof Error ? err.message : "Failed to connect to backend");
-          setBackendStatus(null);
-        }
-      }
-    }
-
-    checkBackendHealth();
-
-    // Cleanup function: runs when the component unmounts
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+export default function App() {
+  // `listEditions` is defined outside the component, so it needs no useCallback.
+  const editions = useApiData(listEditions);
 
   return (
-    <div style={{ fontFamily: "sans-serif", margin: "2rem" }}>
-      <header>
-        <h1>Tour de France Game</h1>
-        <p>A web application for Tour de France pool competitions.</p>
-      </header>
-
-      <section aria-labelledby="status-heading" style={{ marginTop: "1.5rem", padding: "1rem", border: "1px solid #ccc", borderRadius: "8px" }}>
-        <h2 id="status-heading" style={{ fontSize: "1.2rem", marginTop: 0 }}>System Status</h2>
-        {backendStatus !== null && (
-          <p style={{ color: "green" }}>
-            Backend API: <strong>{backendStatus}</strong>
-          </p>
-        )}
-        {errorMessage !== null && (
-          <p style={{ color: "red" }}>
-            Backend API Error: <strong>{errorMessage}</strong>
-          </p>
-        )}
-        {backendStatus === null && errorMessage === null && (
-          <p style={{ color: "#666" }}>Checking backend connectivity...</p>
-        )}
-      </section>
-    </div>
+    <AsyncContent state={editions}>
+      {(list) =>
+        list.length === 0 ? (
+          <main>
+            <h1>Tour de France Game</h1>
+            <p>No edition has been created yet.</p>
+          </main>
+        ) : (
+          <Routes>
+            <Route path="/:year" element={<EditionLayout editions={list} />}>
+              <Route index element={<Navigate to="standings" replace />} />
+              <Route path="standings" element={<StandingsPage />} />
+              <Route path="players/:playerId" element={<PlayerPage />} />
+              <Route path="results" element={<ResultsPage />} />
+              <Route path="riders" element={<RidersPage />} />
+              <Route path="settings" element={<SettingsPage />} />
+            </Route>
+            {/* The API returns the newest edition first, and that is the active one */}
+            <Route path="*" element={<Navigate to={`/${list[0].year}/standings`} replace />} />
+          </Routes>
+        )
+      }
+    </AsyncContent>
   );
-};
-
-export default App;
+}

@@ -6,5 +6,15 @@ import type { components } from "./generated/schema";
 
 type Schemas = components["schemas"];
 
-export type HealthStatus = Schemas["HealthStatus"];
+export type Classification = Schemas["Classification"];
+export type Edition = Schemas["Edition"];
+export type FinalResults = Schemas["FinalResultsInput"];
+export type Participant = Schemas["Participant"];
+export type PlayerDetail = Schemas["PlayerDetail"];
 export type Problem = Schemas["Problem"];
+export type PublicEntry = Schemas["PublicEntry"];
+export type PublishedStageResult = Schemas["PublishedStageResult"];
+export type Rider = Schemas["Rider"];
+export type ScoringRule = Schemas["ScoringRule"];
+export type StageHistory = Schemas["StageHistory"];
+export type Standings = Schemas["Standings"];
